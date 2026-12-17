@@ -1,0 +1,18 @@
+class RingtoneInfo {
+  final String id;
+  final String name;
+  const RingtoneInfo(this.id, this.name);
+}
+
+/// 'default' = am bao thuc mac dinh cua may. Nhac trong may luu dang 'file:/duong/dan'.
+const List<RingtoneInfo> kRingtones = [
+  RingtoneInfo('default', 'Âm báo thức mặc định của máy'),
+  RingtoneInfo('bell', 'Chuông ngân'),
+  RingtoneInfo('classic', 'Đồng hồ báo thức (bíp bíp)'),
+  RingtoneInfo('melody', 'Giai điệu vui'),
+  RingtoneInfo('soft', 'Nhẹ nhàng'),
+  RingtoneInfo('gentle', 'Chuông gió'),
+  RingtoneInfo('urgent', 'Còi khẩn cấp'),
+];
+
+String ringtoneAsset(String id) => 'assets/ringtones/$id.wav';

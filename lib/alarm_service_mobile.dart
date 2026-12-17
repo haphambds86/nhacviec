@@ -1,0 +1,407 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:alarm/alarm.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:intl/intl.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
+
+import 'models.dart';
+import 'ringtones.dart';
+
+const bool canPickRingtoneFile = true;
+
+/// Id bao thuc do app quan ly nam trong [1, 2^30). Id co bit 2^30 la bao lai/thu chuong, khong bi dong bo xoa.
+const int _extraBit = 0x40000000;
+const Duration kSnooze = Duration(minutes: 10);
+
+Future<String?> pickRingtoneFile() async {
+  final res = await FilePicker.platform.pickFiles(type: FileType.audio);
+  final p = res?.files.single.path;
+  if (p == null) return null;
+  final dir = await getApplicationDocumentsDirectory();
+  final name = p.split(RegExp(r'[\\/]')).last;
+  final dest = File('${dir.path}/ringtone_$name');
+  await File(p).copy(dest.path);
+  return 'file:${dest.path}';
+}
+
+class AlarmService {
+  static final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
+  static int? _showingId;
+  static bool _syncing = false;
+  static List<Reminder>? _pending;
+
+  static Future<void> init() async {
+    await Alarm.init();
+    Alarm.ringing.listen((set) {
+      for (final a in set.alarms) {
+        _show(a);
+      }
+    });
+  }
+
+  static void _show(AlarmSettings a, [int tries = 0]) {
+    if (_showingId == a.id) return;
+    final nav = navKey.currentState;
+    if (nav == null) {
+      if (tries < 30) Future.delayed(const Duration(milliseconds: 300), () => _show(a, tries + 1));
+      return;
+    }
+    _showingId = a.id;
+    nav.push(MaterialPageRoute(builder: (_) => RingScreen(alarm: a))).then((_) {
+      if (_showingId == a.id) _showingId = null;
+    });
+  }
+
+  static Future<void> requestAll() async {
+    try {
+      await Permission.notification.request();
+      await Permission.scheduleExactAlarm.request();
+    } catch (e) {
+      debugPrint('Xin quyen loi: $e');
+    }
+  }
+
+  static int _idFor(String reminderId, String scheduleId) {
+    int h = 0x811c9dc5;
+    for (final c in '$reminderId|$scheduleId'.codeUnits) {
+      h ^= c;
+      h = (h * 0x01000193) & 0xFFFFFFFF;
+    }
+    h &= 0x3FFFFFFF;
+    return h == 0 ? 1 : h;
+  }
+
+  static String? _audioPath(String ringtone) {
+    if (ringtone == 'default') return null;
+    if (ringtone.startsWith('file:')) {
+      final p = ringtone.substring(5);
+      return File(p).existsSync() ? p : null; // may khac khong co file -> dung am mac dinh
+    }
+    if (kRingtones.any((r) => r.id == ringtone)) return ringtoneAsset(ringtone);
+    return null;
+  }
+
+  static AlarmSettings _build(int id, String title, String note, String ringtone, bool speak, DateTime dt) {
+    final cleanNote = note.trim();
+    final body = cleanNote.isEmpty
+        ? 'Đã đến giờ nhắc việc'
+        : (cleanNote.length > 120 ? '${cleanNote.substring(0, 120)}…' : cleanNote);
+    return AlarmSettings(
+      id: id,
+      dateTime: dt,
+      assetAudioPath: _audioPath(ringtone),
+      loopAudio: true,
+      vibrate: true,
+      warningNotificationOnKill: false,
+      androidFullScreenIntent: true,
+      allowSameSecondScheduling: true,
+      androidSnoozeDuration: kSnooze,
+      payload: jsonEncode({
+        't': title,
+        'n': note,
+        'r': ringtone,
+        's': speak,
+        'fp': '$title|$note|$ringtone|$speak|${dt.toIso8601String()}',
+      }),
+      volumeSettings: VolumeSettings.fade(
+        volume: 0.9,
+        fadeDuration: const Duration(seconds: 10),
+        volumeEnforced: false,
+      ),
+      notificationSettings: NotificationSettings(
+        title: title.isEmpty ? 'Nhắc việc' : title,
+        body: body,
+        stopButton: 'Tắt',
+        androidSnoozeButton: 'Báo lại 10 phút',
+      ),
+    );
+  }
+
+  /// Dua danh sach nhac viec (tu Firestore) ve dung tap bao thuc tren may.
+  static Future<void> sync(List<Reminder> list) async {
+    _pending = list;
+    if (_syncing) return;
+    _syncing = true;
+    try {
+      while (_pending != null) {
+        final l = _pending!;
+        _pending = null;
+        await _doSync(l);
+      }
+    } catch (e) {
+      debugPrint('Dong bo bao thuc loi: $e');
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  static Future<void> _doSync(List<Reminder> list) async {
+    final now = DateTime.now();
+    final desired = <int, AlarmSettings>{};
+    for (final r in list) {
+      if (!r.enabled) continue;
+      for (final s in r.schedules) {
+        if (!s.enabled) continue;
+        final dt = s.dateTime;
+        if (!dt.isAfter(now.add(const Duration(seconds: 3)))) continue;
+        final id = _idFor(r.id, s.id);
+        desired[id] = _build(id, r.title, r.note, r.ringtone, r.speak, dt);
+      }
+    }
+
+    final existing = List<AlarmSettings>.from(await Future.value(Alarm.getAlarms()));
+    for (final e in existing) {
+      if (e.id >= _extraBit) continue;
+      // Chi huy bao thuc chua den gio (khong dung vao chuong dang reo).
+      if (!desired.containsKey(e.id) && e.dateTime.isAfter(now)) {
+        await Alarm.stop(e.id);
+      }
+    }
+    final byId = {for (final e in existing) e.id: e};
+    for (final entry in desired.entries) {
+      final old = byId[entry.key];
+      if (old != null && old.payload == entry.value.payload) continue;
+      await Alarm.set(alarmSettings: entry.value);
+    }
+  }
+
+  /// Bao lai [kSnooze] tu man hinh chuong.
+  static Future<void> snooze(AlarmSettings a) async {
+    await Alarm.stop(a.id);
+    await Alarm.set(
+      alarmSettings: a.copyWith(
+        id: a.id | _extraBit,
+        dateTime: DateTime.now().add(kSnooze),
+      ),
+    );
+  }
+
+  /// Thu chuong sau [seconds] giay.
+  static Future<void> test({int seconds = 10, String ringtone = 'bell', bool speak = true}) async {
+    final dt = DateTime.now().add(Duration(seconds: seconds));
+    await Alarm.set(
+      alarmSettings: _build(_extraBit | 1, 'Thử chuông nhắc việc', 'Đây là chuông thử', ringtone, speak, dt),
+    );
+  }
+}
+
+// ======================= Man hinh chuong reo =======================
+class RingScreen extends StatefulWidget {
+  final AlarmSettings alarm;
+  const RingScreen({super.key, required this.alarm});
+
+  @override
+  State<RingScreen> createState() => _RingScreenState();
+}
+
+class _RingScreenState extends State<RingScreen> {
+  final FlutterTts _tts = FlutterTts();
+  Timer? _timer;
+  StreamSubscription? _sub;
+  Map<String, dynamic> _data = {};
+
+  @override
+  void initState() {
+    super.initState();
+    try {
+      _data = Map<String, dynamic>.from(jsonDecode(widget.alarm.payload ?? '{}') as Map);
+    } catch (_) {}
+    // Neu chuong bi tat tu thanh thong bao thi dong man hinh nay.
+    _sub = Alarm.ringing.listen((set) {
+      if (!set.alarms.any((a) => a.id == widget.alarm.id) && mounted) {
+        Navigator.of(context).maybePop();
+      }
+    });
+    if (_data['s'] == true) _startSpeaking();
+  }
+
+  Future<void> _startSpeaking() async {
+    try {
+      await _tts.setLanguage('vi-VN');
+      await _tts.setSpeechRate(0.45);
+      await _tts.setVolume(1.0);
+      await _speakOnce();
+      _timer = Timer.periodic(const Duration(seconds: 12), (_) => _speakOnce());
+    } catch (e) {
+      debugPrint('TTS loi: $e');
+    }
+  }
+
+  Future<void> _speakOnce() async {
+    final t = (_data['t'] ?? '').toString().trim();
+    if (t.isEmpty) return;
+    await _tts.speak('Nhắc việc. $t');
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _sub?.cancel();
+    _tts.stop();
+    super.dispose();
+  }
+
+  Future<void> _stop() async {
+    await Alarm.stop(widget.alarm.id);
+    if (mounted) Navigator.of(context).maybePop();
+  }
+
+  Future<void> _snooze() async {
+    await AlarmService.snooze(widget.alarm);
+    if (mounted) Navigator.of(context).maybePop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final title = (_data['t'] ?? '').toString();
+    final note = (_data['n'] ?? '').toString();
+    final time = DateFormat('HH:mm').format(widget.alarm.dateTime);
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {},
+      child: Scaffold(
+        backgroundColor: Colors.indigo.shade900,
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(children: [
+              const SizedBox(height: 24),
+              const Icon(Icons.alarm, size: 72, color: Colors.white),
+              Text(time,
+                  style: const TextStyle(fontSize: 64, color: Colors.white, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 16),
+              Text(title.isEmpty ? 'Nhắc việc' : title,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 28, color: Colors.white)),
+              const SizedBox(height: 12),
+              Expanded(
+                child: SingleChildScrollView(
+                  child: Text(note,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 18, color: Colors.white70)),
+                ),
+              ),
+              SizedBox(
+                width: double.infinity,
+                height: 56,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white, side: const BorderSide(color: Colors.white54)),
+                  onPressed: _snooze,
+                  icon: const Icon(Icons.snooze),
+                  label: const Text('Báo lại 10 phút', style: TextStyle(fontSize: 18)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                height: 64,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+                  onPressed: _stop,
+                  icon: const Icon(Icons.alarm_off),
+                  label: const Text('TẮT / ĐÃ XONG', style: TextStyle(fontSize: 20)),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ======================= Man hinh cai dat / quyen =======================
+Widget buildSettingsPage() => const _SettingsPage();
+
+class _SettingsPage extends StatefulWidget {
+  const _SettingsPage();
+  @override
+  State<_SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<_SettingsPage> with WidgetsBindingObserver {
+  Map<String, bool> _st = {};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final m = <String, bool>{};
+    try {
+      m['notif'] = await Permission.notification.isGranted;
+      m['exact'] = await Permission.scheduleExactAlarm.isGranted;
+      m['battery'] = await Permission.ignoreBatteryOptimizations.isGranted;
+    } catch (_) {}
+    if (mounted) setState(() => _st = m);
+  }
+
+  Widget _row(String key, String title, String sub, Future<void> Function() action, String btn) {
+    final ok = _st[key] == true;
+    return Card(
+      child: ListTile(
+        leading: Icon(ok ? Icons.check_circle : Icons.error_outline, color: ok ? Colors.green : Colors.orange),
+        title: Text(title),
+        subtitle: Text(sub),
+        trailing: ok ? null : FilledButton(onPressed: () async { await action(); await _refresh(); }, child: Text(btn)),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Cài đặt chuông báo')),
+      body: ListView(padding: const EdgeInsets.all(12), children: [
+        const Padding(
+          padding: EdgeInsets.all(8),
+          child: Text('Để chuông reo đúng giờ, kể cả khi khóa màn hình, hãy bật đủ các mục dưới đây.'),
+        ),
+        _row('notif', 'Thông báo', 'Cần để hiện nội dung nhắc việc', () async { await Permission.notification.request(); }, 'Cấp quyền'),
+        _row('exact', 'Báo thức chính xác', 'Cần để chuông reo đúng phút (Android 12+)', () async { await Permission.scheduleExactAlarm.request(); }, 'Cấp quyền'),
+        _row('battery', 'Không tối ưu pin', 'Tránh máy tự tắt app (Xiaomi, Oppo, Vivo, Samsung...)', () async { await Permission.ignoreBatteryOptimizations.request(); }, 'Cấp quyền'),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.fullscreen),
+            title: const Text('Hiện toàn màn hình khi khóa máy'),
+            subtitle: const Text('Android 14+: vào Cài đặt ứng dụng → Thông báo / Quyền đặc biệt → bật "Thông báo toàn màn hình"'),
+            trailing: FilledButton(onPressed: openAppSettings, child: const Text('Mở cài đặt')),
+          ),
+        ),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          onPressed: () async {
+            await AlarmService.test(seconds: 10);
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                content: Text('Chuông thử sẽ reo sau 10 giây. Hãy khóa màn hình để thử.')));
+          },
+          icon: const Icon(Icons.play_circle),
+          label: const Text('Thử chuông sau 10 giây'),
+        ),
+      ]),
+    );
+  }
+}
