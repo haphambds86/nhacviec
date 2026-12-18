@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:alarm/alarm.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
@@ -12,6 +13,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'models.dart';
+import 'recurrence.dart';
+import 'repo.dart';
 import 'ringtones.dart';
 
 const bool canPickRingtoneFile = true;
@@ -88,14 +91,18 @@ class AlarmService {
     return null;
   }
 
-  static AlarmSettings _build(int id, String title, String note, String ringtone, bool speak, DateTime dt) {
-    final cleanNote = note.trim();
-    final body = cleanNote.isEmpty
-        ? 'Đã đến giờ nhắc việc'
-        : (cleanNote.length > 120 ? '${cleanNote.substring(0, 120)}…' : cleanNote);
+  static AlarmSettings _settings({
+    required int id,
+    required DateTime when,
+    required String title,
+    required String body,
+    required String ringtone,
+    required bool withSnooze,
+    required Map<String, dynamic> payload,
+  }) {
     return AlarmSettings(
       id: id,
-      dateTime: dt,
+      dateTime: when,
       assetAudioPath: _audioPath(ringtone),
       loopAudio: true,
       vibrate: true,
@@ -103,24 +110,54 @@ class AlarmService {
       androidFullScreenIntent: true,
       allowSameSecondScheduling: true,
       androidSnoozeDuration: kSnooze,
-      payload: jsonEncode({
-        't': title,
-        'n': note,
-        'r': ringtone,
-        's': speak,
-        'fp': '$title|$note|$ringtone|$speak|${dt.toIso8601String()}',
-      }),
+      payload: jsonEncode(payload),
       volumeSettings: VolumeSettings.fade(
         volume: 0.9,
         fadeDuration: const Duration(seconds: 10),
         volumeEnforced: false,
       ),
       notificationSettings: NotificationSettings(
-        title: title.isEmpty ? 'Nhắc việc' : title,
+        title: title,
         body: body,
         stopButton: 'Tắt',
-        androidSnoozeButton: 'Báo lại 10 phút',
+        androidSnoozeButton: withSnooze ? 'Báo lại 10 phút' : null,
       ),
+    );
+  }
+
+  static AlarmSettings _make({
+    required int id,
+    required Reminder r,
+    required Schedule s,
+    required DateTime occ,
+    required int lead,
+  }) {
+    final note = r.note.trim();
+    final noteShort = note.length > 120 ? '${note.substring(0, 120)}…' : note;
+    final at = DateFormat('HH:mm').format(occ);
+    final isLead = lead > 0;
+    final title = r.title.isEmpty ? 'Nhắc việc' : r.title;
+    final body = isLead
+        ? 'Còn ${leadLabel(lead)} nữa (lúc $at)${noteShort.isEmpty ? '' : '\n$noteShort'}'
+        : (noteShort.isEmpty ? 'Đã đến giờ nhắc việc' : noteShort);
+    return _settings(
+      id: id,
+      when: isLead ? occ.subtract(Duration(minutes: lead)) : occ,
+      title: isLead ? 'Sắp đến giờ: $title' : title,
+      body: body,
+      ringtone: r.ringtone,
+      withSnooze: !isLead,
+      payload: {
+        't': r.title,
+        'n': r.note,
+        'r': r.ringtone,
+        's': r.speak,
+        'rid': r.id,
+        'sid': s.id,
+        'od': DateFormat('yyyy-MM-dd').format(occ),
+        'at': at,
+        'lead': lead,
+      },
     );
   }
 
@@ -142,19 +179,38 @@ class AlarmService {
     }
   }
 
+  static const int _windowDays = 45;
+  static const int _maxAlarms = 400;
+
   static Future<void> _doSync(List<Reminder> list) async {
     final now = DateTime.now();
-    final desired = <int, AlarmSettings>{};
+    final soon = now.add(const Duration(seconds: 3));
+    final horizon = now.add(const Duration(days: _windowDays));
+    final all = <int, AlarmSettings>{};
+    final stamp = DateFormat('yyyyMMddHHmm');
     for (final r in list) {
       if (!r.enabled) continue;
       for (final s in r.schedules) {
         if (!s.enabled) continue;
-        final dt = s.dateTime;
-        if (!dt.isAfter(now.add(const Duration(seconds: 3)))) continue;
-        final id = _idFor(r.id, s.id);
-        desired[id] = _build(id, r.title, r.note, r.ringtone, r.speak, dt);
+        for (final occ in occurrences(s, now, horizon)) {
+          final key = '${r.id}|${s.id}|${stamp.format(occ)}';
+          if (occ.isAfter(soon)) {
+            all[_idFor(key, 'm')] = _make(id: _idFor(key, 'm'), r: r, s: s, occ: occ, lead: 0);
+          }
+          if (s.lead > 0) {
+            final lt = occ.subtract(Duration(minutes: s.lead));
+            if (lt.isAfter(soon)) {
+              final id = _idFor(key, 'l${s.lead}');
+              all[id] = _make(id: id, r: r, s: s, occ: occ, lead: s.lead);
+            }
+          }
+        }
       }
     }
+    // Chi giu cac chuong gan nhat de khong qua nhieu.
+    final sorted = all.entries.toList()
+      ..sort((a, b) => a.value.dateTime.compareTo(b.value.dateTime));
+    final desired = {for (final e in sorted.take(_maxAlarms)) e.key: e.value};
 
     final existing = List<AlarmSettings>.from(await Future.value(Alarm.getAlarms()));
     for (final e in existing) {
@@ -167,7 +223,9 @@ class AlarmService {
     final byId = {for (final e in existing) e.id: e};
     for (final entry in desired.entries) {
       final old = byId[entry.key];
-      if (old != null && old.payload == entry.value.payload) continue;
+      if (old != null && old.payload == entry.value.payload && old.dateTime == entry.value.dateTime) {
+        continue;
+      }
       await Alarm.set(alarmSettings: entry.value);
     }
   }
@@ -187,7 +245,22 @@ class AlarmService {
   static Future<void> test({int seconds = 10, String ringtone = 'bell', bool speak = true}) async {
     final dt = DateTime.now().add(Duration(seconds: seconds));
     await Alarm.set(
-      alarmSettings: _build(_extraBit | 1, 'Thử chuông nhắc việc', 'Đây là chuông thử', ringtone, speak, dt),
+      alarmSettings: _settings(
+        id: _extraBit | 1,
+        when: dt,
+        title: 'Thử chuông nhắc việc',
+        body: 'Đây là chuông thử',
+        ringtone: ringtone,
+        withSnooze: true,
+        payload: {
+          't': 'Thử chuông nhắc việc',
+          'n': 'Đây là chuông thử',
+          'r': ringtone,
+          's': speak,
+          'lead': 0,
+          'at': DateFormat('HH:mm').format(dt),
+        },
+      ),
     );
   }
 }
@@ -206,6 +279,9 @@ class _RingScreenState extends State<RingScreen> {
   Timer? _timer;
   StreamSubscription? _sub;
   Map<String, dynamic> _data = {};
+
+  bool get _isLead => ((_data['lead'] ?? 0) as num) > 0;
+  bool get _canMarkDone => !_isLead && _data['rid'] != null && _data['sid'] != null && _data['od'] != null;
 
   @override
   void initState() {
@@ -237,7 +313,7 @@ class _RingScreenState extends State<RingScreen> {
   Future<void> _speakOnce() async {
     final t = (_data['t'] ?? '').toString().trim();
     if (t.isEmpty) return;
-    await _tts.speak('Nhắc việc. $t');
+    await _tts.speak(_isLead ? 'Sắp đến giờ. $t' : 'Nhắc việc. $t');
   }
 
   @override
@@ -253,6 +329,19 @@ class _RingScreenState extends State<RingScreen> {
     if (mounted) Navigator.of(context).maybePop();
   }
 
+  Future<void> _done() async {
+    try {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid != null && _canMarkDone) {
+        await Repo(uid).markDoneOccurrence(
+            _data['rid'].toString(), _data['sid'].toString(), _data['od'].toString());
+      }
+    } catch (e) {
+      debugPrint('Danh dau xong loi: $e');
+    }
+    await _stop();
+  }
+
   Future<void> _snooze() async {
     await AlarmService.snooze(widget.alarm);
     if (mounted) Navigator.of(context).maybePop();
@@ -262,7 +351,7 @@ class _RingScreenState extends State<RingScreen> {
   Widget build(BuildContext context) {
     final title = (_data['t'] ?? '').toString();
     final note = (_data['n'] ?? '').toString();
-    final time = DateFormat('HH:mm').format(widget.alarm.dateTime);
+    final time = (_data['at'] ?? DateFormat('HH:mm').format(widget.alarm.dateTime)).toString();
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {},
@@ -273,7 +362,9 @@ class _RingScreenState extends State<RingScreen> {
             padding: const EdgeInsets.all(24),
             child: Column(children: [
               const SizedBox(height: 24),
-              const Icon(Icons.alarm, size: 72, color: Colors.white),
+              Icon(_isLead ? Icons.notifications_active : Icons.alarm, size: 72, color: Colors.white),
+              if (_isLead)
+                const Text('Sắp đến giờ', style: TextStyle(fontSize: 20, color: Colors.white70)),
               Text(time,
                   style: const TextStyle(fontSize: 64, color: Colors.white, fontWeight: FontWeight.bold)),
               const SizedBox(height: 16),
@@ -288,28 +379,47 @@ class _RingScreenState extends State<RingScreen> {
                       style: const TextStyle(fontSize: 18, color: Colors.white70)),
                 ),
               ),
-              SizedBox(
-                width: double.infinity,
-                height: 56,
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white, side: const BorderSide(color: Colors.white54)),
-                  onPressed: _snooze,
-                  icon: const Icon(Icons.snooze),
-                  label: const Text('Báo lại 10 phút', style: TextStyle(fontSize: 18)),
+              if (!_isLead) ...[
+                SizedBox(
+                  width: double.infinity,
+                  height: 52,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white, side: const BorderSide(color: Colors.white54)),
+                    onPressed: _snooze,
+                    icon: const Icon(Icons.snooze),
+                    label: const Text('Báo lại 10 phút', style: TextStyle(fontSize: 18)),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                height: 64,
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-                  onPressed: _stop,
-                  icon: const Icon(Icons.alarm_off),
-                  label: const Text('TẮT / ĐÃ XONG', style: TextStyle(fontSize: 20)),
+                const SizedBox(height: 12),
+              ],
+              Row(children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 64,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+                      onPressed: _stop,
+                      icon: const Icon(Icons.alarm_off),
+                      label: const Text('TẮT', style: TextStyle(fontSize: 18)),
+                    ),
+                  ),
                 ),
-              ),
+                if (_canMarkDone) ...[
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: SizedBox(
+                      height: 64,
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(backgroundColor: Colors.green.shade700),
+                        onPressed: _done,
+                        icon: const Icon(Icons.check_circle),
+                        label: const Text('ĐÃ XONG', style: TextStyle(fontSize: 18)),
+                      ),
+                    ),
+                  ),
+                ],
+              ]),
             ]),
           ),
         ),

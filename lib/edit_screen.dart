@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import 'alarm_service.dart';
 import 'models.dart';
+import 'recurrence.dart';
 import 'repo.dart';
 import 'ringtones.dart';
 
@@ -24,6 +25,7 @@ class _EditScreenState extends State<EditScreen> {
   late bool _enabled;
   late String _ringtone;
   late bool _speak;
+  late String _category;
   final AudioPlayer _player = AudioPlayer();
   bool _saving = false;
 
@@ -36,9 +38,8 @@ class _EditScreenState extends State<EditScreen> {
     _enabled = r.enabled;
     _ringtone = r.ringtone;
     _speak = r.speak;
-    _schedules = r.schedules
-        .map((s) => Schedule(id: s.id, date: s.date, time: s.time, enabled: s.enabled))
-        .toList();
+    _category = r.category;
+    _schedules = r.schedules.map((s) => s.copy()).toList();
     if (widget.isNew && _schedules.isEmpty) _addSchedule();
   }
 
@@ -67,7 +68,12 @@ class _EditScreenState extends State<EditScreen> {
       firstDate: DateTime(2020),
       lastDate: DateTime(2100),
     );
-    if (d != null) setState(() => s.date = DateFormat('yyyy-MM-dd').format(d));
+    if (d != null) {
+      setState(() {
+        s.date = DateFormat('yyyy-MM-dd').format(d);
+        s.doneDate = null;
+      });
+    }
   }
 
   Future<void> _pickTime(Schedule s) async {
@@ -88,14 +94,20 @@ class _EditScreenState extends State<EditScreen> {
 
   Future<void> _save() async {
     if (_title.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Hãy nhập nội dung nhắc việc')));
+      _msg('Hãy nhập nội dung nhắc việc');
       return;
     }
     setState(() => _saving = true);
+    for (final s in _schedules) {
+      if (s.repeat == 'weekly' && s.weekdays.isEmpty) {
+        s.weekdays = [DateTime.parse(s.date).weekday];
+      }
+      if (s.repeat != 'weekly') s.weekdays = [];
+    }
     final r = widget.reminder
       ..title = _title.text.trim()
       ..note = _note.text
+      ..category = _category
       ..enabled = _enabled
       ..ringtone = _ringtone
       ..speak = _speak
@@ -107,13 +119,12 @@ class _EditScreenState extends State<EditScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _saving = false);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Lỗi lưu: $e')));
+        _msg('Lỗi lưu: $e');
       }
     }
   }
 
-  void _msg(String t) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
+  void _msg(String t) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
 
   Future<void> _preview() async {
     await _player.stop();
@@ -152,8 +163,89 @@ class _EditScreenState extends State<EditScreen> {
     return items;
   }
 
+  Widget _scheduleCard(Schedule s) {
+    return Card(
+      key: ValueKey(s.id),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(
+              child: Wrap(spacing: 8, runSpacing: 4, children: [
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.calendar_month),
+                  label: Text(s.repeat == 'none' ? s.displayDate : 'Từ ${s.displayDate}'),
+                  onPressed: () => _pickDate(s),
+                ),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.access_time),
+                  label: Text(s.time),
+                  onPressed: () => _pickTime(s),
+                ),
+              ]),
+            ),
+            Switch(value: s.enabled, onChanged: (v) => setState(() => s.enabled = v)),
+            IconButton(
+              tooltip: 'Xóa lần nhắc này',
+              icon: const Icon(Icons.close),
+              onPressed: () => setState(() => _schedules.remove(s)),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          DropdownButtonFormField<String>(
+            isExpanded: true,
+            value: s.repeat,
+            decoration: const InputDecoration(
+                labelText: 'Lặp lại', border: OutlineInputBorder(), isDense: true),
+            items: [
+              for (final e in kRepeatNames.entries)
+                DropdownMenuItem(value: e.key, child: Text(e.value)),
+            ],
+            onChanged: (v) => setState(() {
+              s.repeat = v ?? 'none';
+              s.doneDate = null;
+              if (s.repeat == 'weekly' && s.weekdays.isEmpty) {
+                s.weekdays = [DateTime.parse(s.date).weekday];
+              }
+            }),
+          ),
+          if (s.repeat == 'weekly')
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Wrap(spacing: 6, children: [
+                for (var d = 1; d <= 7; d++)
+                  FilterChip(
+                    label: Text(kWeekdayNames[d - 1]),
+                    selected: s.weekdays.contains(d),
+                    onSelected: (on) => setState(() {
+                      if (on) {
+                        s.weekdays.add(d);
+                      } else {
+                        s.weekdays.remove(d);
+                      }
+                    }),
+                  ),
+              ]),
+            ),
+          const SizedBox(height: 8),
+          DropdownButtonFormField<int>(
+            isExpanded: true,
+            value: kLeadOptions.contains(s.lead) ? s.lead : 0,
+            decoration: const InputDecoration(
+                labelText: 'Nhắc trước', border: OutlineInputBorder(), isDense: true),
+            items: [
+              for (final m in kLeadOptions) DropdownMenuItem(value: m, child: Text(leadLabel(m))),
+            ],
+            onChanged: (v) => setState(() => s.lead = v ?? 0),
+          ),
+        ]),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final cats = [...kCategories, if (_category.isNotEmpty && !kCategories.contains(_category)) _category];
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.isNew ? 'Thêm nhắc việc' : 'Sửa nhắc việc'),
@@ -185,6 +277,17 @@ class _EditScreenState extends State<EditScreen> {
             maxLines: 12,
             keyboardType: TextInputType.multiline,
           ),
+          const SizedBox(height: 16),
+          DropdownButtonFormField<String>(
+            isExpanded: true,
+            value: _category,
+            decoration: const InputDecoration(labelText: 'Nhóm', border: OutlineInputBorder()),
+            items: [
+              const DropdownMenuItem(value: '', child: Text('Không phân loại')),
+              for (final c in cats) DropdownMenuItem(value: c, child: Text(c)),
+            ],
+            onChanged: (v) => setState(() => _category = v ?? ''),
+          ),
           const SizedBox(height: 8),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
@@ -195,35 +298,7 @@ class _EditScreenState extends State<EditScreen> {
           const Divider(),
           Text('Các lần nhắc', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
-          for (final s in _schedules)
-            Card(
-              key: ValueKey(s.id),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: Row(children: [
-                  Expanded(
-                    child: Wrap(spacing: 8, children: [
-                      OutlinedButton.icon(
-                        icon: const Icon(Icons.calendar_month),
-                        label: Text(s.displayDate),
-                        onPressed: () => _pickDate(s),
-                      ),
-                      OutlinedButton.icon(
-                        icon: const Icon(Icons.access_time),
-                        label: Text(s.time),
-                        onPressed: () => _pickTime(s),
-                      ),
-                    ]),
-                  ),
-                  Switch(value: s.enabled, onChanged: (v) => setState(() => s.enabled = v)),
-                  IconButton(
-                    tooltip: 'Xóa lần nhắc này',
-                    icon: const Icon(Icons.close),
-                    onPressed: () => setState(() => _schedules.remove(s)),
-                  ),
-                ]),
-              ),
-            ),
+          for (final s in _schedules) _scheduleCard(s),
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(
@@ -240,7 +315,8 @@ class _EditScreenState extends State<EditScreen> {
               child: DropdownButtonFormField<String>(
                 isExpanded: true,
                 value: _ringtoneItems().any((e) => e.value == _ringtone) ? _ringtone : 'default',
-                decoration: const InputDecoration(labelText: 'Nhạc chuông', border: OutlineInputBorder()),
+                decoration:
+                    const InputDecoration(labelText: 'Nhạc chuông', border: OutlineInputBorder()),
                 items: _ringtoneItems(),
                 onChanged: (v) => setState(() => _ringtone = v ?? 'default'),
               ),
