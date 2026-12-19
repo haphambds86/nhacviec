@@ -7,6 +7,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'press.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
@@ -16,6 +17,7 @@ import 'models.dart';
 import 'recurrence.dart';
 import 'repo.dart';
 import 'ringtones.dart';
+import 'voice_info.dart';
 
 const bool canPickRingtoneFile = true;
 
@@ -34,11 +36,56 @@ Future<String?> pickRingtoneFile() async {
   return 'file:${dest.path}';
 }
 
+final FlutterTts _previewTts = FlutterTts();
+
+/// Danh sach giong doc tieng Viet dang co tren may.
+Future<List<VoiceInfo>> listVoices() async {
+  final out = <VoiceInfo>[];
+  try {
+    final raw = await _previewTts.getVoices;
+    if (raw is List) {
+      var n = 0;
+      for (final v in raw) {
+        if (v is! Map) continue;
+        final name = (v['name'] ?? '').toString();
+        final locale = (v['locale'] ?? '').toString();
+        if (!locale.toLowerCase().startsWith('vi')) continue;
+        n++;
+        out.add(VoiceInfo('$name|$locale', 'Giọng $n ($name)'));
+      }
+    }
+  } catch (e) {
+    debugPrint('Lay danh sach giong loi: $e');
+  }
+  return out;
+}
+
+Future<void> _applyVoice(FlutterTts tts, String voice, String rate) async {
+  await tts.setLanguage('vi-VN');
+  if (voice.contains('|')) {
+    final p = voice.split('|');
+    await tts.setVoice({'name': p[0], 'locale': p[1]});
+  }
+  await tts.setSpeechRate(rateValue(rate));
+  await tts.setVolume(1.0);
+}
+
+Future<void> previewVoice(String text, String voice, String rate) async {
+  try {
+    await _previewTts.stop();
+    await _applyVoice(_previewTts, voice, rate);
+    await _previewTts.speak(text);
+  } catch (e) {
+    debugPrint('Nghe thu giong loi: $e');
+  }
+}
+
 class AlarmService {
   static final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
   static int? _showingId;
   static bool _syncing = false;
   static List<Reminder>? _pending;
+  static Map<String, Note> _pendingNotes = {};
 
   static Future<void> init() async {
     await Alarm.init();
@@ -131,9 +178,10 @@ class AlarmService {
     required Schedule s,
     required DateTime occ,
     required int lead,
+    Note? note,
   }) {
-    final note = r.note.trim();
-    final noteShort = note.length > 120 ? '${note.substring(0, 120)}…' : note;
+    final noteText = r.note.trim();
+    final noteShort = noteText.length > 120 ? '${noteText.substring(0, 120)}…' : noteText;
     final at = DateFormat('HH:mm').format(occ);
     final isLead = lead > 0;
     final title = r.title.isEmpty ? 'Nhắc việc' : r.title;
@@ -152,25 +200,32 @@ class AlarmService {
         'n': r.note,
         'r': r.ringtone,
         's': r.speak,
+        'v': r.voice,
+        'sr': s.rate,
+        'sc': s.speakCount,
+        'sg': s.speakGap,
+        'sp': r.spaceId,
         'rid': r.id,
         'sid': s.id,
         'od': DateFormat('yyyy-MM-dd').format(occ),
         'at': at,
         'lead': lead,
+        'nc': note?.summary ?? '',
       },
     );
   }
 
   /// Dua danh sach nhac viec (tu Firestore) ve dung tap bao thuc tren may.
-  static Future<void> sync(List<Reminder> list) async {
+  static Future<void> sync(List<Reminder> list, [Map<String, Note> notes = const {}]) async {
     _pending = list;
+    _pendingNotes = notes;
     if (_syncing) return;
     _syncing = true;
     try {
       while (_pending != null) {
         final l = _pending!;
         _pending = null;
-        await _doSync(l);
+        await _doSync(l, _pendingNotes);
       }
     } catch (e) {
       debugPrint('Dong bo bao thuc loi: $e');
@@ -182,7 +237,7 @@ class AlarmService {
   static const int _windowDays = 45;
   static const int _maxAlarms = 400;
 
-  static Future<void> _doSync(List<Reminder> list) async {
+  static Future<void> _doSync(List<Reminder> list, Map<String, Note> notes) async {
     final now = DateTime.now();
     final soon = now.add(const Duration(seconds: 3));
     final horizon = now.add(const Duration(days: _windowDays));
@@ -195,13 +250,13 @@ class AlarmService {
         for (final occ in occurrences(s, now, horizon)) {
           final key = '${r.id}|${s.id}|${stamp.format(occ)}';
           if (occ.isAfter(soon)) {
-            all[_idFor(key, 'm')] = _make(id: _idFor(key, 'm'), r: r, s: s, occ: occ, lead: 0);
+            all[_idFor(key, 'm')] = _make(id: _idFor(key, 'm'), r: r, s: s, occ: occ, lead: 0, note: notes[r.noteId]);
           }
           if (s.lead > 0) {
             final lt = occ.subtract(Duration(minutes: s.lead));
             if (lt.isAfter(soon)) {
               final id = _idFor(key, 'l${s.lead}');
-              all[id] = _make(id: id, r: r, s: s, occ: occ, lead: s.lead);
+              all[id] = _make(id: id, r: r, s: s, occ: occ, lead: s.lead, note: notes[r.noteId]);
             }
           }
         }
@@ -258,6 +313,9 @@ class AlarmService {
           'r': ringtone,
           's': speak,
           'lead': 0,
+          'sc': 3,
+          'sg': 2,
+          'sr': 'normal',
           'at': DateFormat('HH:mm').format(dt),
         },
       ),
@@ -276,8 +334,8 @@ class RingScreen extends StatefulWidget {
 
 class _RingScreenState extends State<RingScreen> {
   final FlutterTts _tts = FlutterTts();
-  Timer? _timer;
   StreamSubscription? _sub;
+  bool _stopped = false;
   Map<String, dynamic> _data = {};
 
   bool get _isLead => ((_data['lead'] ?? 0) as num) > 0;
@@ -300,11 +358,17 @@ class _RingScreenState extends State<RingScreen> {
 
   Future<void> _startSpeaking() async {
     try {
-      await _tts.setLanguage('vi-VN');
-      await _tts.setSpeechRate(0.45);
-      await _tts.setVolume(1.0);
-      await _speakOnce();
-      _timer = Timer.periodic(const Duration(seconds: 12), (_) => _speakOnce());
+      await _applyVoice(_tts, (_data['v'] ?? '').toString(), (_data['sr'] ?? 'normal').toString());
+      await _tts.awaitSpeakCompletion(true);
+      final count = ((_data['sc'] ?? 3) as num).toInt(); // 0 = doc den khi tat chuong
+      final gap = ((_data['sg'] ?? 2) as num).toInt(); // 0 = lien tuc
+      var n = 0;
+      while (!_stopped && mounted) {
+        await _speakOnce();
+        n++;
+        if (count > 0 && n >= count) break;
+        await Future.delayed(Duration(milliseconds: gap == 0 ? 300 : gap * 1000));
+      }
     } catch (e) {
       debugPrint('TTS loi: $e');
     }
@@ -313,12 +377,12 @@ class _RingScreenState extends State<RingScreen> {
   Future<void> _speakOnce() async {
     final t = (_data['t'] ?? '').toString().trim();
     if (t.isEmpty) return;
-    await _tts.speak(_isLead ? 'Sắp đến giờ. $t' : 'Nhắc việc. $t');
+    await _tts.speak(_isLead ? 'Sắp đến giờ. $t' : t);
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _stopped = true;
     _sub?.cancel();
     _tts.stop();
     super.dispose();
@@ -333,7 +397,8 @@ class _RingScreenState extends State<RingScreen> {
     try {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid != null && _canMarkDone) {
-        await Repo(uid).markDoneOccurrence(
+        final sp = (_data['sp'] ?? '').toString();
+        await Repo(uid, spaceId: sp.isEmpty ? null : sp).markDoneOccurrence(
             _data['rid'].toString(), _data['sid'].toString(), _data['od'].toString());
       }
     } catch (e) {
@@ -351,12 +416,13 @@ class _RingScreenState extends State<RingScreen> {
   Widget build(BuildContext context) {
     final title = (_data['t'] ?? '').toString();
     final note = (_data['n'] ?? '').toString();
+    final linkedNote = (_data['nc'] ?? '').toString();
     final time = (_data['at'] ?? DateFormat('HH:mm').format(widget.alarm.dateTime)).toString();
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {},
       child: Scaffold(
-        backgroundColor: Colors.indigo.shade900,
+        backgroundColor: const Color(0xFF26215C),
         body: SafeArea(
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -374,22 +440,44 @@ class _RingScreenState extends State<RingScreen> {
               const SizedBox(height: 12),
               Expanded(
                 child: SingleChildScrollView(
-                  child: Text(note,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 18, color: Colors.white70)),
+                  child: Column(children: [
+                    if (note.isNotEmpty)
+                      Text(note,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 18, color: Colors.white70)),
+                    if (linkedNote.isNotEmpty)
+                      Container(
+                        width: double.infinity,
+                        margin: const EdgeInsets.only(top: 12),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                            color: const Color(0xFF3C3489), borderRadius: BorderRadius.circular(12)),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          const Row(children: [
+                            Icon(Icons.sticky_note_2_outlined, size: 16, color: Color(0xFFAFA9EC)),
+                            SizedBox(width: 6),
+                            Text('Ghi chú liên kết',
+                                style: TextStyle(color: Color(0xFFAFA9EC), fontSize: 13)),
+                          ]),
+                          const SizedBox(height: 6),
+                          Text(linkedNote,
+                              style: const TextStyle(color: Color(0xFFCECBF6), fontSize: 16, height: 1.4)),
+                        ]),
+                      ),
+                  ]),
                 ),
               ),
               if (!_isLead) ...[
                 SizedBox(
                   width: double.infinity,
                   height: 52,
-                  child: OutlinedButton.icon(
+                  child: PressScale(child: OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
                         foregroundColor: Colors.white, side: const BorderSide(color: Colors.white54)),
                     onPressed: _snooze,
                     icon: const Icon(Icons.snooze),
                     label: const Text('Báo lại 10 phút', style: TextStyle(fontSize: 18)),
-                  ),
+                  )),
                 ),
                 const SizedBox(height: 12),
               ],
@@ -397,12 +485,12 @@ class _RingScreenState extends State<RingScreen> {
                 Expanded(
                   child: SizedBox(
                     height: 64,
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+                    child: PressScale(child: FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: const Color(0xFFA32D2D)),
                       onPressed: _stop,
                       icon: const Icon(Icons.alarm_off),
                       label: const Text('TẮT', style: TextStyle(fontSize: 18)),
-                    ),
+                    )),
                   ),
                 ),
                 if (_canMarkDone) ...[
@@ -410,12 +498,12 @@ class _RingScreenState extends State<RingScreen> {
                   Expanded(
                     child: SizedBox(
                       height: 64,
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(backgroundColor: Colors.green.shade700),
+                      child: PressScale(child: FilledButton.icon(
+                        style: FilledButton.styleFrom(backgroundColor: const Color(0xFF3B6D11)),
                         onPressed: _done,
                         icon: const Icon(Icons.check_circle),
                         label: const Text('ĐÃ XONG', style: TextStyle(fontSize: 18)),
-                      ),
+                      )),
                     ),
                   ),
                 ],
@@ -475,7 +563,7 @@ class _SettingsPageState extends State<_SettingsPage> with WidgetsBindingObserve
         leading: Icon(ok ? Icons.check_circle : Icons.error_outline, color: ok ? Colors.green : Colors.orange),
         title: Text(title),
         subtitle: Text(sub),
-        trailing: ok ? null : FilledButton(onPressed: () async { await action(); await _refresh(); }, child: Text(btn)),
+        trailing: ok ? null : PressScale(child: FilledButton(onPressed: () async { await action(); await _refresh(); }, child: Text(btn))),
       ),
     );
   }
@@ -497,11 +585,11 @@ class _SettingsPageState extends State<_SettingsPage> with WidgetsBindingObserve
             leading: const Icon(Icons.fullscreen),
             title: const Text('Hiện toàn màn hình khi khóa máy'),
             subtitle: const Text('Android 14+: vào Cài đặt ứng dụng → Thông báo / Quyền đặc biệt → bật "Thông báo toàn màn hình"'),
-            trailing: FilledButton(onPressed: openAppSettings, child: const Text('Mở cài đặt')),
+            trailing: PressScale(child: FilledButton(onPressed: openAppSettings, child: const Text('Mở cài đặt'))),
           ),
         ),
         const SizedBox(height: 16),
-        FilledButton.icon(
+        PressScale(child: FilledButton.icon(
           onPressed: () async {
             await AlarmService.test(seconds: 10);
             if (!context.mounted) return;
@@ -510,7 +598,7 @@ class _SettingsPageState extends State<_SettingsPage> with WidgetsBindingObserve
           },
           icon: const Icon(Icons.play_circle),
           label: const Text('Thử chuông sau 10 giây'),
-        ),
+        )),
       ]),
     );
   }

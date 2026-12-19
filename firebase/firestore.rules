@@ -1,8 +1,48 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // Danh sach ca nhan: chi chu tai khoan.
     match /users/{uid}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+
+    function isMember(sid) {
+      return request.auth != null
+        && request.auth.uid in get(/databases/$(database)/documents/spaces/$(sid)).data.members;
+    }
+
+    // Danh sach chung.
+    match /spaces/{sid} {
+      allow create: if request.auth != null
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.members == [request.auth.uid];
+
+      allow read: if request.auth != null
+        && (request.auth.uid in resource.data.members
+            || request.auth.token.email.lower() in resource.data.invitedEmails);
+
+      allow update: if request.auth != null && (
+        // chu danh sach: sua moi thu (moi, xoa thanh vien...)
+        request.auth.uid == resource.data.ownerUid
+        // nguoi duoc moi: tham gia hoac tu choi
+        || (request.auth.token.email.lower() in resource.data.invitedEmails
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'invitedEmails', 'memberEmails'])
+            && !(request.auth.token.email.lower() in request.resource.data.invitedEmails)
+            && (request.resource.data.members == resource.data.members
+                || request.resource.data.members == resource.data.members.concat([request.auth.uid])))
+        // thanh vien tu roi khoi
+        || (request.auth.uid in resource.data.members
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberEmails'])
+            && request.resource.data.members == resource.data.members.removeAll([request.auth.uid]))
+      );
+
+      allow delete: if request.auth != null && request.auth.uid == resource.data.ownerUid;
+
+      // Nhac viec, ghi chu, nhom, cai dat ben trong danh sach chung: moi thanh vien deu doc/ghi duoc.
+      match /{coll}/{doc=**} {
+        allow read, write: if isMember(sid);
+      }
     }
   }
 }

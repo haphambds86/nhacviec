@@ -1,7 +1,37 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 
-const List<String> kCategories = ['Công việc', 'Gia đình', 'Cá nhân', 'Sức khỏe', 'Hóa đơn'];
+/// Nhom (phan loai). Reminder.category luu theo TEN nhom.
+class Category {
+  String id;
+  String name;
+  int color; // chi so trong kCatColors
+  String icon; // khoa trong kCatIcons
+  double order;
+
+  Category({required this.id, required this.name, this.color = 5, this.icon = 'star', this.order = 0});
+
+  factory Category.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
+    final d = doc.data() ?? {};
+    return Category(
+      id: doc.id,
+      name: (d['name'] ?? '') as String,
+      color: ((d['color'] ?? 5) as num).toInt(),
+      icon: (d['icon'] ?? 'star') as String,
+      order: ((d['order'] ?? 0) as num).toDouble(),
+    );
+  }
+
+  Map<String, dynamic> toMap() => {'name': name, 'color': color, 'icon': icon, 'order': order};
+}
+
+List<Category> defaultCategories() => [
+      Category(id: 'default_cv', name: 'Công việc', color: 0, icon: 'work', order: 1),
+      Category(id: 'default_gd', name: 'Gia đình', color: 3, icon: 'home', order: 2),
+      Category(id: 'default_cn', name: 'Cá nhân', color: 5, icon: 'user', order: 3),
+      Category(id: 'default_sk', name: 'Sức khỏe', color: 1, icon: 'heart', order: 4),
+      Category(id: 'default_hd', name: 'Hóa đơn', color: 4, icon: 'receipt', order: 5),
+    ];
 
 /// Mot lan nhac. Ngay luu dang yyyy-MM-dd, gio luu dang HH:mm (tranh loi mui gio).
 /// repeat: none | daily | weekly | monthly | yearly. date = ngay bat dau (hoac ngay duy nhat).
@@ -16,6 +46,13 @@ class Schedule {
   List<int> weekdays;
   int lead;
   String? doneDate;
+  String calendar; // solar | lunar (lunar chi dung khi lap hang thang / hang nam)
+  int lday;
+  int lmonth;
+  bool lleap;
+  int speakCount; // so lan doc (0 = doc den khi tat chuong)
+  int speakGap; // giay giua 2 lan doc (0 = lien tuc)
+  String rate; // toc do doc: slow | normal | fast
 
   Schedule({
     required this.id,
@@ -26,6 +63,13 @@ class Schedule {
     List<int>? weekdays,
     this.lead = 0,
     this.doneDate,
+    this.calendar = 'solar',
+    this.lday = 1,
+    this.lmonth = 1,
+    this.lleap = false,
+    this.speakCount = 3,
+    this.speakGap = 2,
+    this.rate = 'normal',
   }) : weekdays = weekdays ?? [];
 
   factory Schedule.fromMap(Map<String, dynamic> m) => Schedule(
@@ -37,6 +81,13 @@ class Schedule {
         weekdays: ((m['weekdays'] ?? []) as List).map((e) => (e as num).toInt()).toList(),
         lead: ((m['lead'] ?? 0) as num).toInt(),
         doneDate: m['doneDate'] as String?,
+        calendar: (m['calendar'] ?? 'solar') as String,
+        lday: ((m['lday'] ?? 1) as num).toInt(),
+        lmonth: ((m['lmonth'] ?? 1) as num).toInt(),
+        lleap: (m['lleap'] ?? false) as bool,
+        speakCount: ((m['speakCount'] ?? 3) as num).toInt(),
+        speakGap: ((m['speakGap'] ?? 2) as num).toInt(),
+        rate: (m['rate'] ?? 'normal') as String,
       );
 
   Map<String, dynamic> toMap() => {
@@ -48,6 +99,13 @@ class Schedule {
         'weekdays': weekdays,
         'lead': lead,
         'doneDate': doneDate,
+        'calendar': calendar,
+        'lday': lday,
+        'lmonth': lmonth,
+        'lleap': lleap,
+        'speakCount': speakCount,
+        'speakGap': speakGap,
+        'rate': rate,
       };
 
   Schedule copy() => Schedule.fromMap(toMap());
@@ -71,6 +129,10 @@ class Reminder {
   List<Schedule> schedules;
   String ringtone;
   bool speak;
+  String voice; // 'ten|ngon_ngu' hoac rong = mac dinh
+  String rate; // slow | normal | fast
+  String noteId; // ghi chu lien ket ('' = khong)
+  String spaceId = ''; // khong luu: '' = danh sach ca nhan, khac = id danh sach chung
 
   Reminder({
     required this.id,
@@ -82,6 +144,9 @@ class Reminder {
     List<Schedule>? schedules,
     this.ringtone = 'default',
     this.speak = true,
+    this.voice = '',
+    this.rate = 'normal',
+    this.noteId = '',
   }) : schedules = schedules ?? [];
 
   factory Reminder.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
@@ -98,6 +163,9 @@ class Reminder {
           .toList(),
       ringtone: (d['ringtone'] ?? 'default') as String,
       speak: (d['speak'] ?? true) as bool,
+      voice: (d['voice'] ?? '') as String,
+      rate: (d['rate'] ?? 'normal') as String,
+      noteId: (d['noteId'] ?? '') as String,
     );
   }
 
@@ -110,6 +178,9 @@ class Reminder {
         'schedules': schedules.map((s) => s.toMap()).toList(),
         'ringtone': ringtone,
         'speak': speak,
+        'voice': voice,
+        'rate': rate,
+        'noteId': noteId,
         'updatedAt': FieldValue.serverTimestamp(),
       };
 
@@ -122,6 +193,8 @@ class Reminder {
         'schedules': schedules.map((s) => s.toMap()).toList(),
         'ringtone': ringtone,
         'speak': speak,
+        'voice': voice,
+        'rate': rate,
       };
 
   factory Reminder.fromBackup(Map<String, dynamic> d, String id, double order) => Reminder(
@@ -136,5 +209,168 @@ class Reminder {
             .toList(),
         ringtone: (d['ringtone'] ?? 'default').toString(),
         speak: (d['speak'] ?? true) as bool,
+        voice: (d['voice'] ?? '').toString(),
+        rate: (d['rate'] ?? 'normal').toString(),
       );
+}
+
+
+class NoteItem {
+  String id;
+  String text;
+  bool done;
+  NoteItem({required this.id, this.text = '', this.done = false});
+
+  factory NoteItem.fromMap(Map<String, dynamic> m) => NoteItem(
+        id: (m['id'] ?? '') as String,
+        text: (m['text'] ?? '') as String,
+        done: (m['done'] ?? false) as bool,
+      );
+
+  Map<String, dynamic> toMap() => {'id': id, 'text': text, 'done': done};
+}
+
+/// Ghi chu. order nho hon = hien truoc. deleted = nam trong thung rac.
+class Note {
+  String id;
+  String title;
+  String content;
+  List<NoteItem> items;
+  int color; // chi so trong kNoteBg
+  bool pinned;
+  String category;
+  double order;
+  bool deleted;
+  int deletedAt; // mili giay
+  String spaceId = ''; // khong luu
+
+  Note({
+    required this.id,
+    this.title = '',
+    this.content = '',
+    List<NoteItem>? items,
+    this.color = 0,
+    this.pinned = false,
+    this.category = '',
+    required this.order,
+    this.deleted = false,
+    this.deletedAt = 0,
+  }) : items = items ?? [];
+
+  factory Note.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
+    final d = doc.data() ?? {};
+    return Note(
+      id: doc.id,
+      title: (d['title'] ?? '') as String,
+      content: (d['content'] ?? '') as String,
+      items: ((d['items'] ?? []) as List)
+          .map((e) => NoteItem.fromMap(Map<String, dynamic>.from(e as Map)))
+          .toList(),
+      color: ((d['color'] ?? 0) as num).toInt(),
+      pinned: (d['pinned'] ?? false) as bool,
+      category: (d['category'] ?? '') as String,
+      order: ((d['order'] ?? 0) as num).toDouble(),
+      deleted: (d['deleted'] ?? false) as bool,
+      deletedAt: ((d['deletedAt'] ?? 0) as num).toInt(),
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'title': title,
+        'content': content,
+        'items': items.map((i) => i.toMap()).toList(),
+        'color': color,
+        'pinned': pinned,
+        'category': category,
+        'order': order,
+        'deleted': deleted,
+        'deletedAt': deletedAt,
+        'updatedAt': FieldValue.serverTimestamp(),
+      };
+
+  Map<String, dynamic> toBackup() => {
+        'title': title,
+        'content': content,
+        'items': items.map((i) => i.toMap()).toList(),
+        'color': color,
+        'pinned': pinned,
+        'category': category,
+      };
+
+  factory Note.fromBackup(Map<String, dynamic> d, String id, double order) => Note(
+        id: id,
+        title: (d['title'] ?? '').toString(),
+        content: (d['content'] ?? '').toString(),
+        items: ((d['items'] ?? []) as List)
+            .map((e) => NoteItem.fromMap(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+        color: ((d['color'] ?? 0) as num).toInt(),
+        pinned: (d['pinned'] ?? false) as bool,
+        category: (d['category'] ?? '').toString(),
+        order: order,
+      );
+
+  bool get isEmpty =>
+      title.trim().isEmpty && content.trim().isEmpty && items.every((i) => i.text.trim().isEmpty);
+
+  /// Tieu de hien thi (neu khong co tieu de thi lay dong dau noi dung).
+  String get displayTitle {
+    if (title.trim().isNotEmpty) return title.trim();
+    final first = content.trim().split('\n').first;
+    if (first.isNotEmpty) return first;
+    for (final i in items) {
+      if (i.text.trim().isNotEmpty) return i.text.trim();
+    }
+    return '(ghi chú trống)';
+  }
+
+  /// Noi dung rut gon de hien tren man hinh chuong.
+  String get summary {
+    final b = StringBuffer();
+    if (title.trim().isNotEmpty) b.writeln(title.trim());
+    if (content.trim().isNotEmpty) b.writeln(content.trim());
+    for (final i in items) {
+      if (i.text.trim().isNotEmpty) b.writeln('${i.done ? '☑' : '☐'} ${i.text.trim()}');
+    }
+    final s = b.toString().trim();
+    return s.length > 400 ? '${s.substring(0, 400)}…' : s;
+  }
+
+  String get searchText => '$title\n$content\n${items.map((i) => i.text).join('\n')}';
+}
+
+
+/// Danh sach chung (khong gian chia se). members/invitedEmails la danh sach uid / email.
+class Space {
+  String id;
+  String name;
+  String ownerUid;
+  List<String> members;
+  Map<String, String> memberEmails; // uid -> email
+  List<String> invitedEmails;
+
+  Space({
+    required this.id,
+    required this.name,
+    required this.ownerUid,
+    List<String>? members,
+    Map<String, String>? memberEmails,
+    List<String>? invitedEmails,
+  })  : members = members ?? [],
+        memberEmails = memberEmails ?? {},
+        invitedEmails = invitedEmails ?? [];
+
+  factory Space.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
+    final d = doc.data() ?? {};
+    return Space(
+      id: doc.id,
+      name: (d['name'] ?? '') as String,
+      ownerUid: (d['ownerUid'] ?? '') as String,
+      members: ((d['members'] ?? []) as List).map((e) => e.toString()).toList(),
+      memberEmails: {
+        for (final e in ((d['memberEmails'] ?? {}) as Map).entries) e.key.toString(): e.value.toString()
+      },
+      invitedEmails: ((d['invitedEmails'] ?? []) as List).map((e) => e.toString()).toList(),
+    );
+  }
 }

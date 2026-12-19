@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'press.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
@@ -23,10 +24,14 @@ class _BackupScreenState extends State<BackupScreen> {
 
   Future<String> _buildJson() async {
     final list = await widget.repo.getAll();
+    final cats = await widget.repo.getCategories();
+    final notes = await widget.repo.getNotes();
     return const JsonEncoder.withIndent('  ').convert({
       'app': 'nhacviec',
-      'version': 1,
+      'version': 3,
       'exportedAt': DateTime.now().toIso8601String(),
+      'categories': cats.map((c) => c.toMap()).toList(),
+      'notes': notes.where((n) => !n.deleted).map((n) => n.toBackup()).toList(),
       'reminders': list.map((r) => r.toBackup()).toList(),
     });
   }
@@ -81,8 +86,8 @@ class _BackupScreenState extends State<BackupScreen> {
         title: const Text('Dán nội dung sao lưu'),
         content: TextField(controller: c, maxLines: 10, minLines: 6),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Khôi phục')),
+          PressScale(child: TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy'))),
+          PressScale(child: FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Khôi phục'))),
         ],
       ),
     );
@@ -97,6 +102,23 @@ class _BackupScreenState extends State<BackupScreen> {
     final data = jsonDecode(text);
     if (data is! Map || data['reminders'] is! List) {
       return 'File không đúng định dạng sao lưu của app.';
+    }
+    final existingCats = (await widget.repo.getCategories()).map((c) => c.name.toLowerCase()).toSet();
+    var catOrder = existingCats.length + 100.0;
+    if (data['categories'] is List) {
+      for (final c in data['categories'] as List) {
+        final m = Map<String, dynamic>.from(c as Map);
+        final name = (m['name'] ?? '').toString();
+        if (name.isEmpty || existingCats.contains(name.toLowerCase())) continue;
+        existingCats.add(name.toLowerCase());
+        catOrder += 1;
+        widget.repo.saveCategory(Category(
+            id: widget.repo.newCategoryId(),
+            name: name,
+            color: ((m['color'] ?? 5) as num).toInt(),
+            icon: (m['icon'] ?? 'star').toString(),
+            order: catOrder));
+      }
     }
     final existing = await widget.repo.getAll();
     final keys = existing.map(_key).toSet();
@@ -114,7 +136,24 @@ class _BackupScreenState extends State<BackupScreen> {
       toAdd.add(r);
     }
     if (toAdd.isNotEmpty) await widget.repo.importMany(toAdd);
-    return 'Đã thêm ${toAdd.length} nhắc việc, bỏ qua $skipped việc trùng.';
+    var addedNotes = 0;
+    if (data['notes'] is List) {
+      final existingNotes = await widget.repo.getNotes();
+      String nk(Note n) => '${n.title}|${n.content}|${n.items.map((i) => i.text).join(';')}';
+      final nkeys = existingNotes.where((n) => !n.deleted).map(nk).toSet();
+      var no = -DateTime.now().millisecondsSinceEpoch.toDouble();
+      final newNotes = <Note>[];
+      for (final item in data['notes'] as List) {
+        no -= 1;
+        final n = Note.fromBackup(Map<String, dynamic>.from(item as Map), widget.repo.newNoteId(), no);
+        if (nkeys.contains(nk(n))) continue;
+        nkeys.add(nk(n));
+        newNotes.add(n);
+      }
+      if (newNotes.isNotEmpty) await widget.repo.importNotes(newNotes);
+      addedNotes = newNotes.length;
+    }
+    return 'Đã thêm ${toAdd.length} nhắc việc ($skipped việc trùng bị bỏ qua) và $addedNotes ghi chú.';
   }
 
   @override
@@ -124,29 +163,29 @@ class _BackupScreenState extends State<BackupScreen> {
       body: ListView(padding: const EdgeInsets.all(16), children: [
         const Text('Sao lưu', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
-        FilledButton.icon(
+        PressScale(child: FilledButton.icon(
             onPressed: _busy ? null : _saveFile,
             icon: const Icon(Icons.save_alt),
-            label: const Text('Lưu ra file (.json)')),
+            label: const Text('Lưu ra file (.json)'))),
         const SizedBox(height: 8),
-        OutlinedButton.icon(
+        PressScale(child: OutlinedButton.icon(
             onPressed: _busy ? null : _copy,
             icon: const Icon(Icons.copy),
-            label: const Text('Sao chép nội dung')),
+            label: const Text('Sao chép nội dung'))),
         const Divider(height: 32),
         const Text('Khôi phục', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
         const SizedBox(height: 4),
         const Text('Các việc trong file sẽ được thêm vào danh sách hiện có. Việc nào trùng sẽ bị bỏ qua, không xóa việc đang có.'),
         const SizedBox(height: 8),
-        FilledButton.icon(
+        PressScale(child: FilledButton.icon(
             onPressed: _busy ? null : _restoreFile,
             icon: const Icon(Icons.folder_open),
-            label: const Text('Chọn file sao lưu')),
+            label: const Text('Chọn file sao lưu'))),
         const SizedBox(height: 8),
-        OutlinedButton.icon(
+        PressScale(child: OutlinedButton.icon(
             onPressed: _busy ? null : _restorePaste,
             icon: const Icon(Icons.paste),
-            label: const Text('Dán nội dung sao lưu')),
+            label: const Text('Dán nội dung sao lưu'))),
         if (_busy) const Padding(padding: EdgeInsets.all(16), child: LinearProgressIndicator()),
         if (_result != null)
           Padding(

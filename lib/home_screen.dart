@@ -3,11 +3,16 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 import 'alarm_service.dart';
+import 'press.dart';
 import 'backup_screen.dart';
+import 'catalog.dart';
+import 'categories_screen.dart';
 import 'edit_screen.dart';
 import 'models.dart';
+import 'note_edit_screen.dart';
 import 'recurrence.dart';
 import 'repo.dart';
 import 'util.dart';
@@ -24,7 +29,15 @@ const Map<StatusFilter, String> _filterNames = {
 
 class HomeScreen extends StatefulWidget {
   final User user;
-  const HomeScreen({super.key, required this.user});
+  final Repo repo;
+  final String spaceName;
+  final VoidCallback onSpaces;
+  const HomeScreen(
+      {super.key,
+      required this.user,
+      required this.repo,
+      required this.spaceName,
+      required this.onSpaces});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -32,7 +45,10 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   late final Repo repo;
-  StreamSubscription<List<Reminder>>? _sub;
+  StreamSubscription<List<Category>>? _catSub;
+  StreamSubscription<List<Note>>? _noteSub;
+  List<Category> _cats = [];
+  Map<String, Note> _notes = {};
   final TextEditingController _search = TextEditingController();
   String _query = '';
   StatusFilter _status = StatusFilter.all;
@@ -41,17 +57,33 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    repo = Repo(widget.user.uid);
-    AlarmService.requestAll();
-    // Moi khi du lieu thay doi (tu may tinh hoac dien thoai) -> cap nhat lai bao thuc tren may.
-    _sub = repo.watch().listen(AlarmService.sync);
+    repo = widget.repo;
+    repo.ensureCategoriesSeeded();
+    _catSub = repo.watchCategories().listen((c) {
+      if (mounted) setState(() => _cats = c);
+    });
+    _noteSub = repo.watchNotes().listen((l) {
+      _notes = {
+        for (final n in l)
+          if (!n.deleted) n.id: n
+      };
+      if (mounted) setState(() {});
+    });
   }
 
   @override
   void dispose() {
-    _sub?.cancel();
+    _catSub?.cancel();
+    _noteSub?.cancel();
     _search.dispose();
     super.dispose();
+  }
+
+  Category? _catOf(String name) {
+    for (final c in _cats) {
+      if (c.name == name) return c;
+    }
+    return null;
   }
 
   bool _match(Reminder r, DateTime now) {
@@ -75,18 +107,20 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _filters() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+      padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
       child: Column(children: [
         TextField(
           controller: _search,
           decoration: InputDecoration(
             isDense: true,
+            filled: true,
+            fillColor: Theme.of(context).colorScheme.surface,
             prefixIcon: const Icon(Icons.search),
             hintText: 'Tìm trong nội dung và ghi chú',
-            border: const OutlineInputBorder(),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
             suffixIcon: _query.isEmpty
                 ? null
-                : IconButton(
+                : PIconButton(
                     icon: const Icon(Icons.clear),
                     onPressed: () => setState(() {
                       _search.clear();
@@ -102,11 +136,14 @@ class _HomeScreenState extends State<HomeScreen> {
             for (final f in StatusFilter.values)
               Padding(
                 padding: const EdgeInsets.only(right: 6),
-                child: ChoiceChip(
+                child: PressScale(child: ChoiceChip(
                   label: Text(_filterNames[f]!),
                   selected: _status == f,
+                  selectedColor: kPurple,
+                  labelStyle: TextStyle(color: _status == f ? Colors.white : null),
+                  checkmarkColor: Colors.white,
                   onSelected: (_) => setState(() => _status = f),
-                ),
+                )),
               ),
           ]),
         ),
@@ -115,20 +152,22 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Row(children: [
             Padding(
               padding: const EdgeInsets.only(right: 6),
-              child: ChoiceChip(
+              child: PressScale(child: ChoiceChip(
                 label: const Text('Mọi nhóm'),
                 selected: _category.isEmpty,
                 onSelected: (_) => setState(() => _category = ''),
-              ),
+              )),
             ),
-            for (final c in kCategories)
+            for (final c in _cats)
               Padding(
                 padding: const EdgeInsets.only(right: 6),
-                child: ChoiceChip(
-                  label: Text(c),
-                  selected: _category == c,
-                  onSelected: (_) => setState(() => _category = _category == c ? '' : c),
-                ),
+                child: PressScale(child: ChoiceChip(
+                  avatar: Icon(catIcon(c.icon), size: 16, color: catColor(c.color).fg),
+                  label: Text(c.name),
+                  selected: _category == c.name,
+                  selectedColor: catColor(c.color).bg,
+                  onSelected: (_) => setState(() => _category = _category == c.name ? '' : c.name),
+                )),
               ),
           ]),
         ),
@@ -141,35 +180,52 @@ class _HomeScreenState extends State<HomeScreen> {
     final user = widget.user;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Nhắc việc'),
+        title: Row(children: [
+          const Icon(Icons.alarm_on),
+          const SizedBox(width: 8),
+          Flexible(
+              child: Text(widget.spaceName.isEmpty ? 'Nhắc việc' : 'Nhắc việc · ${widget.spaceName}',
+                  overflow: TextOverflow.ellipsis)),
+        ]),
         actions: [
-          if (MediaQuery.of(context).size.width > 520)
+          if (MediaQuery.of(context).size.width > 620)
             Center(
                 child: Padding(
               padding: const EdgeInsets.only(right: 4),
               child: Text(user.email ?? '', style: const TextStyle(fontSize: 12)),
             )),
-          IconButton(
+          PIconButton(
+            tooltip: 'Danh sách chung',
+            icon: Icon(widget.spaceName.isEmpty ? Icons.group_outlined : Icons.groups),
+            onPressed: widget.onSpaces,
+          ),
+          PIconButton(
+            tooltip: 'Quản lý nhóm',
+            icon: const Icon(Icons.label_outline),
+            onPressed: () => Navigator.push(
+                context, MaterialPageRoute(builder: (_) => CategoriesScreen(repo: repo))),
+          ),
+          PIconButton(
             tooltip: 'Sao lưu / Khôi phục',
-            icon: const Icon(Icons.backup),
+            icon: const Icon(Icons.backup_outlined),
             onPressed: () => Navigator.push(
                 context, MaterialPageRoute(builder: (_) => BackupScreen(repo: repo))),
           ),
           if (!kIsWeb)
-            IconButton(
+            PIconButton(
               tooltip: 'Cài đặt chuông',
-              icon: const Icon(Icons.settings),
+              icon: const Icon(Icons.settings_outlined),
               onPressed: () =>
                   Navigator.push(context, MaterialPageRoute(builder: (_) => buildSettingsPage())),
             ),
-          IconButton(
+          PIconButton(
             tooltip: 'Đăng xuất',
             icon: const Icon(Icons.logout),
             onPressed: () => FirebaseAuth.instance.signOut(),
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
+      floatingActionButton: PFab(
         icon: const Icon(Icons.add),
         label: const Text('Thêm nhắc việc'),
         onPressed: () async {
@@ -181,6 +237,7 @@ class _HomeScreenState extends State<HomeScreen> {
               MaterialPageRoute(
                   builder: (_) => EditScreen(
                       repo: repo,
+                      categories: _cats,
                       reminder: Reminder(id: repo.newId(), order: maxOrder + 1),
                       isNew: true)));
         },
@@ -202,28 +259,40 @@ class _HomeScreenState extends State<HomeScreen> {
                         textAlign: TextAlign.center));
               }
               final now = DateTime.now();
-              final items = all.where((r) => _match(r, now)).toList();
+              final items = sortByTime(all.where((r) => _match(r, now)).toList(), now);
               if (items.isEmpty) {
                 return const Center(child: Text('Không có nhắc việc nào khớp bộ lọc.'));
               }
               return ListView.builder(
-                padding: const EdgeInsets.fromLTRB(8, 4, 8, 88),
+                padding: const EdgeInsets.fromLTRB(6, 4, 6, 88),
                 itemCount: items.length,
                 itemBuilder: (context, i) {
                   final r = items[i];
-                  final isDone = statusOf(r, now) == RStatus.done;
-                  return _ReminderCard(
+                  final st = statusOf(r, now);
+                  final isDone = st == RStatus.done;
+                  return PressScale(scale: 0.985, child: _ReminderCard(
                     reminder: r,
+                    cat: _catOf(r.category),
+                    note: _notes[r.noteId],
+                    onOpenNote: _notes[r.noteId] == null
+                        ? null
+                        : () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                                builder: (_) => NoteEditScreen(
+                                    repo: repo,
+                                    note: _notes[r.noteId]!,
+                                    isNew: false,
+                                    categories: _cats))),
                     now: now,
-                    isDone: isDone,
-                    onUp: i > 0 ? () => repo.swap(r, items[i - 1]) : null,
-                    onDown: i < items.length - 1 ? () => repo.swap(r, items[i + 1]) : null,
+                    status: st,
                     onToggle: (v) => repo.setEnabled(r, v),
                     onDone: () => isDone ? repo.reopen(r) : repo.markReminderDone(r),
                     onEdit: () => Navigator.push(
                         context,
                         MaterialPageRoute(
-                            builder: (_) => EditScreen(repo: repo, reminder: r, isNew: false))),
+                            builder: (_) => EditScreen(
+                                repo: repo, categories: _cats, reminder: r, isNew: false))),
                     onDelete: () async {
                       final ok = await showDialog<bool>(
                         context: context,
@@ -231,16 +300,16 @@ class _HomeScreenState extends State<HomeScreen> {
                           title: const Text('Xóa nhắc việc?'),
                           content: Text(r.title.isEmpty ? '(không có tiêu đề)' : r.title),
                           actions: [
-                            TextButton(
-                                onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
-                            FilledButton(
-                                onPressed: () => Navigator.pop(c, true), child: const Text('Xóa')),
+                            PressScale(child: TextButton(
+                                onPressed: () => Navigator.pop(c, false), child: const Text('Hủy'))),
+                            PressScale(child: FilledButton(
+                                onPressed: () => Navigator.pop(c, true), child: const Text('Xóa'))),
                           ],
                         ),
                       );
                       if (ok == true) await repo.delete(r);
                     },
-                  );
+                  ));
                 },
               );
             },
@@ -253,18 +322,21 @@ class _HomeScreenState extends State<HomeScreen> {
 
 class _ReminderCard extends StatelessWidget {
   final Reminder reminder;
+  final Category? cat;
+  final Note? note;
+  final VoidCallback? onOpenNote;
   final DateTime now;
-  final bool isDone;
-  final VoidCallback? onUp, onDown;
+  final RStatus status;
   final VoidCallback onEdit, onDelete, onDone;
   final ValueChanged<bool> onToggle;
 
   const _ReminderCard({
     required this.reminder,
+    required this.cat,
+    required this.note,
+    required this.onOpenNote,
     required this.now,
-    required this.isDone,
-    required this.onUp,
-    required this.onDown,
+    required this.status,
     required this.onEdit,
     required this.onDelete,
     required this.onDone,
@@ -274,66 +346,124 @@ class _ReminderCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final r = reminder;
-    final dim = (r.enabled && !isDone) ? 1.0 : 0.5;
+    final isDone = status == RStatus.done;
+    final dim = (r.enabled && !isDone) ? 1.0 : 0.55;
+    final cc = cat == null ? const CatColor(Color(0xFFEEEDFE), kPurple) : catColor(cat!.color);
+    final next = nextOfReminder(r, now);
+
+    String timeText;
+    String subText;
+    Color timeColor = kPurple;
+    if (isDone) {
+      timeText = 'Đã xong';
+      subText = '';
+      timeColor = const Color(0xFF3B6D11);
+    } else if (next != null) {
+      timeText = DateFormat('HH:mm').format(next);
+      subText = relDay(next, now);
+    } else {
+      timeText = r.enabled ? 'Đã qua' : 'Đã tắt';
+      subText = '';
+      timeColor = Colors.grey;
+    }
+
     return Card(
+      elevation: 0,
+      margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: kRed, width: 1.5),
+      ),
       child: InkWell(
+        borderRadius: BorderRadius.circular(12),
         onTap: onEdit,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+          padding: const EdgeInsets.fromLTRB(12, 10, 6, 4),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Expanded(
-                child: Opacity(
-                  opacity: dim,
-                  child: Text(r.title.isEmpty ? '(không có tiêu đề)' : r.title,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          decoration: isDone ? TextDecoration.lineThrough : null)),
-                ),
-              ),
-              Switch(value: r.enabled, onChanged: onToggle),
-            ]),
-            if (r.category.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Opacity(
-                  opacity: dim,
-                  child: Chip(
-                    visualDensity: VisualDensity.compact,
-                    avatar: const Icon(Icons.label_outline, size: 16),
-                    label: Text(r.category),
-                  ),
-                ),
-              ),
-            if (r.note.isNotEmpty)
-              Opacity(
-                opacity: dim,
-                child: Text(r.note, maxLines: 2, overflow: TextOverflow.ellipsis),
-              ),
-            const SizedBox(height: 6),
             Opacity(
               opacity: dim,
-              child: Wrap(spacing: 6, runSpacing: 4, children: [
+              child: Row(children: [
+                CircleAvatar(
+                  radius: 18,
+                  backgroundColor: cc.bg,
+                  child: Icon(cat == null ? Icons.alarm : catIcon(cat!.icon), color: cc.fg, size: 20),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(r.title.isEmpty ? '(không có tiêu đề)' : r.title,
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                            decoration: isDone ? TextDecoration.lineThrough : null)),
+                    Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+                      Text(timeText,
+                          style: TextStyle(
+                              fontSize: isDone || next == null ? 15 : 24,
+                              fontWeight: FontWeight.w600,
+                              color: timeColor)),
+                      if (subText.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        Text(subText, style: Theme.of(context).textTheme.bodySmall),
+                      ],
+                    ]),
+                  ]),
+                ),
+              ]),
+            ),
+            if (r.note.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Opacity(
+                  opacity: dim,
+                  child: Text(r.note, maxLines: 2, overflow: TextOverflow.ellipsis),
+                ),
+              ),
+            const SizedBox(height: 4),
+            Opacity(
+              opacity: dim,
+              child: Wrap(spacing: 6, runSpacing: 2, children: [
                 for (final s in r.schedules)
                   Chip(
                     visualDensity: VisualDensity.compact,
+                    backgroundColor: const Color(0xFFEEEDFE),
+                    side: BorderSide.none,
+                    labelStyle: const TextStyle(color: Color(0xFF3C3489), fontSize: 12),
                     avatar: Icon(
                         s.repeat != 'none'
                             ? Icons.repeat
                             : (s.enabled ? Icons.alarm_on : Icons.alarm_off),
-                        size: 16),
+                        size: 16,
+                        color: const Color(0xFF3C3489)),
                     label: Text(chipText(s, now)),
                   ),
+                if (note != null)
+                  PressScale(child: ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    backgroundColor: const Color(0xFFFAEEDA),
+                    side: BorderSide.none,
+                    avatar: const Icon(Icons.sticky_note_2_outlined, size: 16, color: Color(0xFF854F0B)),
+                    labelStyle: const TextStyle(color: Color(0xFF854F0B), fontSize: 12),
+                    label: Text('Ghi chú: ${note!.displayTitle}', overflow: TextOverflow.ellipsis),
+                    onPressed: onOpenNote,
+                  )),
               ]),
             ),
-            Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-              IconButton(
+            Row(children: [
+              const SizedBox(width: 4),
+              Switch(value: r.enabled, onChanged: onToggle),
+              if (cat != null)
+                Expanded(
+                  child: Text(cat!.name,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: cc.fg, fontSize: 12)),
+                )
+              else
+                const Spacer(),
+              PIconButton(
                   tooltip: isDone ? 'Mở lại' : 'Đã xong',
                   icon: Icon(isDone ? Icons.undo : Icons.check_circle_outline),
                   onPressed: onDone),
-              IconButton(tooltip: 'Lên', icon: const Icon(Icons.arrow_upward), onPressed: onUp),
-              IconButton(tooltip: 'Xuống', icon: const Icon(Icons.arrow_downward), onPressed: onDown),
-              IconButton(tooltip: 'Sửa', icon: const Icon(Icons.edit), onPressed: onEdit),
-              IconButton(tooltip: 'Xóa', icon: const Icon(Icons.delete_outline), onPressed: onDelete),
+              PIconButton(tooltip: 'Sửa', icon: const Icon(Icons.edit_outlined), onPressed: onEdit),
+              PIconButton(tooltip: 'Xóa', icon: const Icon(Icons.delete_outline), onPressed: onDelete),
             ]),
           ]),
         ),

@@ -4,8 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'alarm_service.dart';
+import 'catalog.dart';
 import 'firebase_options.dart';
-import 'home_screen.dart';
+import 'shell.dart';
 import 'login_screen.dart';
 
 Future<void> main() async {
@@ -17,6 +18,25 @@ Future<void> main() async {
     debugPrint('Khoi tao bao thuc loi: $e');
   }
   runApp(const NhacViecApp());
+}
+
+ThemeData _theme(Brightness b) {
+  final light = b == Brightness.light;
+  final cs = ColorScheme.fromSeed(seedColor: kPurple, brightness: b);
+  return ThemeData(
+    useMaterial3: true,
+    colorScheme: cs,
+    scaffoldBackgroundColor: light ? const Color(0xFFF7F6FC) : null,
+    appBarTheme: AppBarTheme(
+      backgroundColor: light ? kPurple : cs.surfaceContainer,
+      foregroundColor: light ? Colors.white : cs.onSurface,
+    ),
+    floatingActionButtonTheme: FloatingActionButtonThemeData(
+      backgroundColor: kPurple,
+      foregroundColor: Colors.white,
+    ),
+    inputDecorationTheme: const InputDecorationTheme(border: OutlineInputBorder()),
+  );
 }
 
 class NhacViecApp extends StatelessWidget {
@@ -35,9 +55,8 @@ class NhacViecApp extends StatelessWidget {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      theme: ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true),
-      darkTheme: ThemeData(
-          colorSchemeSeed: Colors.indigo, useMaterial3: true, brightness: Brightness.dark),
+      theme: _theme(Brightness.light),
+      darkTheme: _theme(Brightness.dark),
       themeMode: ThemeMode.system,
       home: StreamBuilder<User?>(
         stream: FirebaseAuth.instance.authStateChanges(),
@@ -46,7 +65,7 @@ class NhacViecApp extends StatelessWidget {
             return const Scaffold(body: Center(child: CircularProgressIndicator()));
           }
           final user = snap.data;
-          return user == null ? const LoginScreen() : HomeScreen(user: user);
+          return user == null ? const LoginScreen() : AppShell(user: user);
         },
       ),
     );

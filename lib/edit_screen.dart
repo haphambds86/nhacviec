@@ -1,9 +1,15 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
+import 'press.dart';
 import 'package:intl/intl.dart';
 
 import 'alarm_service.dart';
+import 'lunar.dart';
 import 'models.dart';
+import 'note_edit_screen.dart';
 import 'recurrence.dart';
 import 'repo.dart';
 import 'ringtones.dart';
@@ -12,7 +18,13 @@ class EditScreen extends StatefulWidget {
   final Repo repo;
   final Reminder reminder;
   final bool isNew;
-  const EditScreen({super.key, required this.repo, required this.reminder, required this.isNew});
+  final List<Category> categories;
+  const EditScreen(
+      {super.key,
+      required this.repo,
+      required this.reminder,
+      required this.isNew,
+      this.categories = const []});
 
   @override
   State<EditScreen> createState() => _EditScreenState();
@@ -26,7 +38,14 @@ class _EditScreenState extends State<EditScreen> {
   late String _ringtone;
   late bool _speak;
   late String _category;
+  late String _voice;
+  late String _rate;
+  late String _noteId;
+  List<Note> _notes = [];
+  StreamSubscription<List<Note>>? _noteSub;
+  List<VoiceInfo> _voices = [];
   final AudioPlayer _player = AudioPlayer();
+  final ScrollController _scroll = ScrollController();
   bool _saving = false;
 
   @override
@@ -39,6 +58,17 @@ class _EditScreenState extends State<EditScreen> {
     _ringtone = r.ringtone;
     _speak = r.speak;
     _category = r.category;
+    _voice = r.voice;
+    _rate = r.rate;
+    _noteId = r.noteId;
+    _noteSub = widget.repo.watchNotes().listen((l) {
+      if (mounted) setState(() => _notes = l.where((n) => !n.deleted).toList());
+    });
+    if (canPickRingtoneFile) {
+      listVoices().then((v) {
+        if (mounted) setState(() => _voices = v);
+      });
+    }
     _schedules = r.schedules.map((s) => s.copy()).toList();
     if (widget.isNew && _schedules.isEmpty) _addSchedule();
   }
@@ -48,6 +78,8 @@ class _EditScreenState extends State<EditScreen> {
     _title.dispose();
     _note.dispose();
     _player.dispose();
+    _scroll.dispose();
+    _noteSub?.cancel();
     super.dispose();
   }
 
@@ -60,7 +92,18 @@ class _EditScreenState extends State<EditScreen> {
     ));
   }
 
+  /// Giu nguyen vi tri cuon sau khi chon ngay/gio (tranh bi nhay len dau trang).
+  void _keepScroll(double offset) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.jumpTo(offset.clamp(0.0, _scroll.position.maxScrollExtent));
+      }
+    });
+  }
+
   Future<void> _pickDate(Schedule s) async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final keep = _scroll.hasClients ? _scroll.offset : 0.0;
     final cur = DateTime.parse(s.date);
     final d = await showDatePicker(
       context: context,
@@ -72,11 +115,15 @@ class _EditScreenState extends State<EditScreen> {
       setState(() {
         s.date = DateFormat('yyyy-MM-dd').format(d);
         s.doneDate = null;
+        if (s.calendar == 'lunar' && s.repeat != 'none') _syncLunar(s);
       });
     }
+    _keepScroll(keep);
   }
 
   Future<void> _pickTime(Schedule s) async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final keep = _scroll.hasClients ? _scroll.offset : 0.0;
     final p = s.time.split(':');
     final t = await showTimePicker(
       context: context,
@@ -90,6 +137,7 @@ class _EditScreenState extends State<EditScreen> {
       setState(() => s.time =
           '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}');
     }
+    _keepScroll(keep);
   }
 
   Future<void> _save() async {
@@ -111,6 +159,9 @@ class _EditScreenState extends State<EditScreen> {
       ..enabled = _enabled
       ..ringtone = _ringtone
       ..speak = _speak
+      ..voice = _voice
+      ..rate = _rate
+      ..noteId = _noteId
       ..schedules = _schedules;
     try {
       // Khong cho doi qua lau khi offline: ghi vao bo nho tam, tu dong dong bo khi co mang.
@@ -122,6 +173,55 @@ class _EditScreenState extends State<EditScreen> {
         _msg('Lỗi lưu: $e');
       }
     }
+  }
+
+  Note? get _linked {
+    for (final n in _notes) {
+      if (n.id == _noteId) return n;
+    }
+    return null;
+  }
+
+  void _openNote(Note n, {bool isNew = false}) => Navigator.push(
+      context,
+      MaterialPageRoute(
+          builder: (_) => NoteEditScreen(
+              repo: widget.repo, note: n, isNew: isNew, categories: widget.categories)));
+
+  Future<void> _pickNote() async {
+    final picked = await showDialog<Note>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        title: const Text('Chọn ghi chú'),
+        children: [
+          if (_notes.isEmpty)
+            const Padding(padding: EdgeInsets.all(16), child: Text('Chưa có ghi chú nào.')),
+          for (final n in _notes)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(c, n),
+              child: Row(children: [
+                const Icon(Icons.sticky_note_2_outlined, size: 18),
+                const SizedBox(width: 8),
+                Expanded(child: Text(n.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              ]),
+            ),
+        ],
+      ),
+    );
+    if (picked != null) setState(() => _noteId = picked.id);
+  }
+
+  void _newNote() {
+    final title = _title.text.trim();
+    final n = Note(
+      id: widget.repo.newNoteId(),
+      title: title,
+      order: -DateTime.now().millisecondsSinceEpoch.toDouble(),
+      category: _category,
+    );
+    widget.repo.saveNote(n);
+    setState(() => _noteId = n.id);
+    _openNote(n);
   }
 
   void _msg(String t) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
@@ -163,7 +263,43 @@ class _EditScreenState extends State<EditScreen> {
     return items;
   }
 
+  Widget _pill(IconData ic, String text, VoidCallback onTap) => PressScale(child: OutlinedButton(
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          minimumSize: const Size(0, 42),
+          visualDensity: VisualDensity.compact,
+        ),
+        onPressed: onTap,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(ic, size: 16),
+            const SizedBox(width: 4),
+            Text(text),
+          ]),
+        ),
+      ));
+
+  void _syncLunar(Schedule s) {
+    final l = solarToLunar(DateTime.parse(s.date));
+    s.lday = l.day;
+    s.lmonth = l.month;
+    s.lleap = l.leap;
+  }
+
+  void _preset(Schedule s, String rep, int day, [int month = 1]) => setState(() {
+        s.calendar = 'lunar';
+        s.repeat = rep;
+        s.lday = day;
+        s.lmonth = month;
+        s.lleap = false;
+        s.doneDate = null;
+      });
+
   Widget _scheduleCard(Schedule s) {
+    final lunar = s.calendar == 'lunar';
+    final repeatKeys = lunar ? ['none', 'monthly', 'yearly'] : kRepeatNames.keys.toList();
+    final repValue = repeatKeys.contains(s.repeat) ? s.repeat : repeatKeys.first;
     return Card(
       key: ValueKey(s.id),
       child: Padding(
@@ -171,35 +307,61 @@ class _EditScreenState extends State<EditScreen> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Expanded(
-              child: Wrap(spacing: 8, runSpacing: 4, children: [
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.calendar_month),
-                  label: Text(s.repeat == 'none' ? s.displayDate : 'Từ ${s.displayDate}'),
-                  onPressed: () => _pickDate(s),
-                ),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.access_time),
-                  label: Text(s.time),
-                  onPressed: () => _pickTime(s),
-                ),
-              ]),
+              flex: 5,
+              child: _pill(Icons.calendar_month, s.repeat == 'none' ? s.displayDate : 'Từ ${s.displayDate}',
+                  () => _pickDate(s)),
             ),
-            Switch(value: s.enabled, onChanged: (v) => setState(() => s.enabled = v)),
-            IconButton(
+            const SizedBox(width: 6),
+            Expanded(flex: 3, child: _pill(Icons.access_time, s.time, () => _pickTime(s))),
+            Switch(
+              value: s.enabled,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              onChanged: (v) => setState(() => s.enabled = v),
+            ),
+            PIconButton(
               tooltip: 'Xóa lần nhắc này',
-              icon: const Icon(Icons.close),
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              icon: const Icon(Icons.close, size: 20),
               onPressed: () => setState(() => _schedules.remove(s)),
             ),
           ]),
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 8),
+            child: Text(lunarLabel(DateTime.parse(s.date)),
+                style: Theme.of(context).textTheme.bodySmall),
+          ),
+          SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'solar', label: Text('Dương lịch')),
+                ButtonSegment(value: 'lunar', label: Text('Âm lịch')),
+              ],
+              selected: {s.calendar},
+              showSelectedIcon: false,
+              onSelectionChanged: (v) => setState(() {
+                s.calendar = v.first;
+                s.doneDate = null;
+                if (s.calendar == 'lunar') {
+                  if (!['none', 'monthly', 'yearly'].contains(s.repeat)) s.repeat = 'yearly';
+                  if (s.repeat != 'none') _syncLunar(s);
+                }
+              }),
+            ),
+          ),
           const SizedBox(height: 8),
           DropdownButtonFormField<String>(
             isExpanded: true,
-            value: s.repeat,
+            value: repValue,
             decoration: const InputDecoration(
                 labelText: 'Lặp lại', border: OutlineInputBorder(), isDense: true),
             items: [
-              for (final e in kRepeatNames.entries)
-                DropdownMenuItem(value: e.key, child: Text(e.value)),
+              for (final k in repeatKeys)
+                DropdownMenuItem(
+                    value: k,
+                    child: Text(lunar && k != 'none' ? '${kRepeatNames[k]} (âm lịch)' : kRepeatNames[k]!)),
             ],
             onChanged: (v) => setState(() {
               s.repeat = v ?? 'none';
@@ -207,14 +369,15 @@ class _EditScreenState extends State<EditScreen> {
               if (s.repeat == 'weekly' && s.weekdays.isEmpty) {
                 s.weekdays = [DateTime.parse(s.date).weekday];
               }
+              if (lunar && s.repeat != 'none') _syncLunar(s);
             }),
           ),
-          if (s.repeat == 'weekly')
+          if (s.repeat == 'weekly' && !lunar)
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Wrap(spacing: 6, children: [
                 for (var d = 1; d <= 7; d++)
-                  FilterChip(
+                  PressScale(child: FilterChip(
                     label: Text(kWeekdayNames[d - 1]),
                     selected: s.weekdays.contains(d),
                     onSelected: (on) => setState(() {
@@ -224,9 +387,78 @@ class _EditScreenState extends State<EditScreen> {
                         s.weekdays.remove(d);
                       }
                     }),
-                  ),
+                  )),
               ]),
             ),
+          if (lunar) ...[
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, runSpacing: 4, children: [
+              PressScale(child: ActionChip(label: const Text('Mùng 1 hằng tháng'), onPressed: () => _preset(s, 'monthly', 1))),
+              PressScale(child: ActionChip(label: const Text('Rằm hằng tháng'), onPressed: () => _preset(s, 'monthly', 15))),
+              PressScale(child: ActionChip(label: const Text('Mùng 1 Tết'), onPressed: () => _preset(s, 'yearly', 1, 1))),
+              PressScale(child: ActionChip(label: const Text('Rằm Trung thu'), onPressed: () => _preset(s, 'yearly', 15, 8))),
+              PressScale(child: ActionChip(
+                label: const Text('Hằng năm theo ngày đã chọn (giỗ)'),
+                onPressed: () => setState(() {
+                  s.repeat = 'yearly';
+                  s.doneDate = null;
+                  _syncLunar(s);
+                }),
+              )),
+            ]),
+            if (s.repeat != 'none') ...[
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(
+                  child: DropdownButtonFormField<int>(
+                    isExpanded: true,
+                    value: s.lday < 1 || s.lday > 30 ? 1 : s.lday,
+                    decoration: const InputDecoration(
+                        labelText: 'Ngày âm lịch', border: OutlineInputBorder(), isDense: true),
+                    items: [
+                      for (var d = 1; d <= 30; d++) DropdownMenuItem(value: d, child: Text('Ngày $d')),
+                    ],
+                    onChanged: (v) => setState(() => s.lday = v ?? 1),
+                  ),
+                ),
+                if (s.repeat == 'yearly') ...[
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: DropdownButtonFormField<int>(
+                      isExpanded: true,
+                      value: s.lmonth < 1 || s.lmonth > 12 ? 1 : s.lmonth,
+                      decoration: const InputDecoration(
+                          labelText: 'Tháng âm lịch', border: OutlineInputBorder(), isDense: true),
+                      items: [
+                        for (var m = 1; m <= 12; m++) DropdownMenuItem(value: m, child: Text('Tháng $m')),
+                      ],
+                      onChanged: (v) => setState(() => s.lmonth = v ?? 1),
+                    ),
+                  ),
+                ],
+              ]),
+              if (s.repeat == 'yearly')
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Tháng nhuận'),
+                  subtitle: const Text('Chỉ nhắc ở năm có tháng nhuận này'),
+                  value: s.lleap,
+                  onChanged: (v) => setState(() => s.lleap = v),
+                ),
+              if (s.lday == 30)
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text('Tháng thiếu (29 ngày) sẽ nhắc vào ngày cuối tháng.',
+                      style: TextStyle(fontSize: 12)),
+                ),
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text('Nút "Từ ..." phía trên là ngày bắt đầu tính (dương lịch).',
+                    style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ],
           const SizedBox(height: 8),
           DropdownButtonFormField<int>(
             isExpanded: true,
@@ -238,6 +470,46 @@ class _EditScreenState extends State<EditScreen> {
             ],
             onChanged: (v) => setState(() => s.lead = v ?? 0),
           ),
+          const SizedBox(height: 12),
+          Text('Đọc nội dung khi chuông reo', style: Theme.of(context).textTheme.labelLarge),
+          const SizedBox(height: 6),
+          TextFormField(
+            key: ValueKey('sc_${s.id}'),
+            initialValue: '${s.speakCount}',
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(2)],
+            decoration: const InputDecoration(
+                labelText: 'Số lần đọc (0 = đọc đến khi tắt chuông)',
+                border: OutlineInputBorder(),
+                isDense: true),
+            onChanged: (v) => s.speakCount = int.tryParse(v) ?? 0,
+          ),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: DropdownButtonFormField<int>(
+                isExpanded: true,
+                value: kGapOptions.contains(s.speakGap) ? s.speakGap : 2,
+                decoration: const InputDecoration(
+                    labelText: 'Cách nhau', border: OutlineInputBorder(), isDense: true),
+                items: [for (final g in kGapOptions) DropdownMenuItem(value: g, child: Text(gapLabel(g)))],
+                onChanged: (v) => setState(() => s.speakGap = v ?? 2),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: DropdownButtonFormField<String>(
+                isExpanded: true,
+                value: kRateNames.containsKey(s.rate) ? s.rate : 'normal',
+                decoration: const InputDecoration(
+                    labelText: 'Tốc độ đọc', border: OutlineInputBorder(), isDense: true),
+                items: [
+                  for (final e in kRateNames.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+                ],
+                onChanged: (v) => setState(() => s.rate = v ?? 'normal'),
+              ),
+            ),
+          ]),
         ]),
       ),
     );
@@ -245,19 +517,23 @@ class _EditScreenState extends State<EditScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final cats = [...kCategories, if (_category.isNotEmpty && !kCategories.contains(_category)) _category];
+    final cats = [
+      for (final c in widget.categories) c.name,
+      if (_category.isNotEmpty && !widget.categories.any((c) => c.name == _category)) _category,
+    ];
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.isNew ? 'Thêm nhắc việc' : 'Sửa nhắc việc'),
         actions: [
-          TextButton.icon(
+          PressScale(child: TextButton.icon(
             onPressed: _saving ? null : _save,
             icon: const Icon(Icons.check),
             label: const Text('Lưu'),
-          ),
+          )),
         ],
       ),
       body: ListView(
+        controller: _scroll,
         padding: const EdgeInsets.all(16),
         children: [
           TextField(
@@ -301,12 +577,49 @@ class _EditScreenState extends State<EditScreen> {
           for (final s in _schedules) _scheduleCard(s),
           Align(
             alignment: Alignment.centerLeft,
-            child: TextButton.icon(
+            child: PressScale(child: TextButton.icon(
               icon: const Icon(Icons.add_alarm),
               label: const Text('Thêm giờ nhắc'),
               onPressed: () => setState(_addSchedule),
-            ),
+            )),
           ),
+          const Divider(),
+          Text('Ghi chú liên kết', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          if (_linked != null)
+            Card(
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  side: const BorderSide(color: Color(0xFFE24B4A), width: 1.5)),
+              child: ListTile(
+                leading: const Icon(Icons.sticky_note_2_outlined),
+                title: Text(_linked!.displayTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(_linked!.summary, maxLines: 2, overflow: TextOverflow.ellipsis),
+                onTap: () => _openNote(_linked!),
+                trailing: PIconButton(
+                    tooltip: 'Bỏ liên kết',
+                    icon: const Icon(Icons.link_off),
+                    onPressed: () => setState(() => _noteId = '')),
+              ),
+            )
+          else
+            Row(children: [
+              Expanded(
+                child: PressScale(child: OutlinedButton.icon(
+                    onPressed: _pickNote,
+                    icon: const Icon(Icons.link),
+                    label: const Text('Chọn ghi chú'))),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: PressScale(child: OutlinedButton.icon(
+                    onPressed: _newNote,
+                    icon: const Icon(Icons.note_add_outlined),
+                    label: const Text('Tạo ghi chú mới'))),
+              ),
+            ]),
+          const SizedBox(height: 8),
           const Divider(),
           Text('Âm thanh', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
@@ -321,24 +634,59 @@ class _EditScreenState extends State<EditScreen> {
                 onChanged: (v) => setState(() => _ringtone = v ?? 'default'),
               ),
             ),
-            IconButton(tooltip: 'Nghe thử', icon: const Icon(Icons.play_circle), onPressed: _preview),
+            PIconButton(tooltip: 'Nghe thử', icon: const Icon(Icons.play_circle), onPressed: _preview),
           ]),
           if (canPickRingtoneFile)
             Align(
               alignment: Alignment.centerLeft,
-              child: TextButton.icon(
+              child: PressScale(child: TextButton.icon(
                 icon: const Icon(Icons.folder_open),
                 label: const Text('Chọn nhạc trong máy'),
                 onPressed: _pickFile,
-              ),
+              )),
             ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Đọc nội dung bằng giọng chị Google'),
-            subtitle: const Text('Đọc khi chuông reo (tiếng Việt)'),
+            title: const Text('Đọc nội dung bằng giọng đọc'),
+            subtitle: const Text('Chỉ đọc nội dung nhắc việc khi chuông reo (tiếng Việt)'),
             value: _speak,
             onChanged: (v) => setState(() => _speak = v),
           ),
+          if (_speak) ...[
+            if (canPickRingtoneFile)
+              DropdownButtonFormField<String>(
+                isExpanded: true,
+                value: (_voice.isEmpty || _voices.any((v) => v.id == _voice)) ? _voice : '__missing',
+                decoration: const InputDecoration(labelText: 'Giọng đọc trong máy'),
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('Mặc định của máy')),
+                  for (final v in _voices) DropdownMenuItem(value: v.id, child: Text(v.label)),
+                  if (_voice.isNotEmpty && !_voices.any((v) => v.id == _voice))
+                    const DropdownMenuItem(
+                        value: '__missing', child: Text('Giọng đã chọn (máy này không có)')),
+                ],
+                onChanged: (v) => setState(() => _voice = (v == null || v == '__missing') ? '' : v),
+              ),
+            if (canPickRingtoneFile && _voices.isEmpty)
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text(
+                    'Máy chưa báo giọng tiếng Việt riêng nên sẽ dùng giọng mặc định. Bạn có thể tải thêm trong Cài đặt máy, mục Chuyển văn bản thành giọng nói.',
+                    style: TextStyle(fontSize: 12)),
+              ),
+            if (canPickRingtoneFile)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: PressScale(child: TextButton.icon(
+                  icon: const Icon(Icons.record_voice_over),
+                  label: const Text('Nghe thử giọng đọc'),
+                  onPressed: () => previewVoice(
+                      _title.text.trim().isEmpty ? 'Đây là giọng đọc thử' : _title.text.trim(),
+                      _voice,
+                      _schedules.isEmpty ? 'normal' : _schedules.first.rate),
+                )),
+              ),
+          ],
         ],
       ),
     );

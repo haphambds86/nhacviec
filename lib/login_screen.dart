@@ -1,6 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'press.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -44,11 +45,11 @@ class _LoginScreenState extends State<LoginScreen> {
             const SizedBox(height: 8),
             const Text('Đăng nhập bằng Gmail để đồng bộ giữa điện thoại và máy tính'),
             const SizedBox(height: 24),
-            FilledButton.icon(
+            PressScale(child: FilledButton.icon(
               onPressed: _busy ? null : _signIn,
               icon: const Icon(Icons.login),
               label: const Text('Đăng nhập với Google'),
-            ),
+            )),
             if (_error != null) ...[
               const SizedBox(height: 16),
               Text(_error!, style: const TextStyle(color: Colors.red), textAlign: TextAlign.center),
