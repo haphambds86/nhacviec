@@ -470,48 +470,69 @@ class _EditScreenState extends State<EditScreen> {
             ],
             onChanged: (v) => setState(() => s.lead = v ?? 0),
           ),
-          const SizedBox(height: 12),
-          Text('Đọc nội dung khi chuông reo', style: Theme.of(context).textTheme.labelLarge),
-          const SizedBox(height: 6),
-          TextFormField(
-            key: ValueKey('sc_${s.id}'),
-            initialValue: '${s.speakCount}',
-            keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(2)],
-            decoration: const InputDecoration(
-                labelText: 'Số lần đọc (0 = đọc đến khi tắt chuông)',
-                border: OutlineInputBorder(),
-                isDense: true),
-            onChanged: (v) => s.speakCount = int.tryParse(v) ?? 0,
-          ),
-          const SizedBox(height: 8),
-          Row(children: [
-            Expanded(
-              child: DropdownButtonFormField<int>(
-                isExpanded: true,
-                value: kGapOptions.contains(s.speakGap) ? s.speakGap : 2,
-                decoration: const InputDecoration(
-                    labelText: 'Cách nhau', border: OutlineInputBorder(), isDense: true),
-                items: [for (final g in kGapOptions) DropdownMenuItem(value: g, child: Text(gapLabel(g)))],
-                onChanged: (v) => setState(() => s.speakGap = v ?? 2),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: DropdownButtonFormField<String>(
-                isExpanded: true,
-                value: kRateNames.containsKey(s.rate) ? s.rate : 'normal',
-                decoration: const InputDecoration(
-                    labelText: 'Tốc độ đọc', border: OutlineInputBorder(), isDense: true),
-                items: [
-                  for (final e in kRateNames.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
-                ],
-                onChanged: (v) => setState(() => s.rate = v ?? 'normal'),
-              ),
-            ),
-          ]),
         ]),
       ),
+    );
+  }
+
+  /// Cai dat doc noi dung cho tung gio nhac (nam trong muc "Doc noi dung bang giong doc").
+  Widget _speechBlock(Schedule s) {
+    final title = s.repeat == 'none' ? s.displayDate : repeatLabel(s);
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.alarm, size: 16),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text('Giờ nhắc: $title  ${s.time}',
+                style: Theme.of(context).textTheme.labelLarge, overflow: TextOverflow.ellipsis),
+          ),
+        ]),
+        const SizedBox(height: 8),
+        TextFormField(
+          key: ValueKey('sc_${s.id}'),
+          initialValue: '${s.speakCount}',
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(2)],
+          decoration: const InputDecoration(
+              labelText: 'Số lần đọc (0 = đọc đến khi tắt chuông)',
+              border: OutlineInputBorder(),
+              isDense: true),
+          onChanged: (v) => s.speakCount = int.tryParse(v) ?? 0,
+        ),
+        const SizedBox(height: 8),
+        Row(children: [
+          Expanded(
+            child: DropdownButtonFormField<int>(
+              isExpanded: true,
+              value: kGapOptions.contains(s.speakGap) ? s.speakGap : 2,
+              decoration: const InputDecoration(
+                  labelText: 'Cách nhau', border: OutlineInputBorder(), isDense: true),
+              items: [for (final g in kGapOptions) DropdownMenuItem(value: g, child: Text(gapLabel(g)))],
+              onChanged: (v) => setState(() => s.speakGap = v ?? 2),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: DropdownButtonFormField<String>(
+              isExpanded: true,
+              value: kRateNames.containsKey(s.rate) ? s.rate : 'normal',
+              decoration: const InputDecoration(
+                  labelText: 'Tốc độ đọc', border: OutlineInputBorder(), isDense: true),
+              items: [
+                for (final e in kRateNames.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+              ],
+              onChanged: (v) => setState(() => s.rate = v ?? 'normal'),
+            ),
+          ),
+        ]),
+      ]),
     );
   }
 
@@ -524,17 +545,15 @@ class _EditScreenState extends State<EditScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.isNew ? 'Thêm nhắc việc' : 'Sửa nhắc việc'),
-        actions: [
-          PressScale(child: TextButton.icon(
-            onPressed: _saving ? null : _save,
-            icon: const Icon(Icons.check),
-            label: const Text('Lưu'),
-          )),
-        ],
+      ),
+      floatingActionButton: PFab(
+        icon: const Icon(Icons.check),
+        label: const Text('Lưu'),
+        onPressed: _saving ? () {} : _save,
       ),
       body: ListView(
         controller: _scroll,
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
         children: [
           TextField(
             controller: _title,
@@ -686,6 +705,7 @@ class _EditScreenState extends State<EditScreen> {
                       _schedules.isEmpty ? 'normal' : _schedules.first.rate),
                 )),
               ),
+            for (final s in _schedules) _speechBlock(s),
           ],
         ],
       ),
