@@ -11,13 +11,14 @@ import 'login_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  // Firebase khoi dong song song de man hinh chuong len nhanh nhat co the.
+  final firebase = Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   try {
     await AlarmService.init();
   } catch (e) {
     debugPrint('Khoi tao bao thuc loi: $e');
   }
-  runApp(const NhacViecApp());
+  runApp(NhacViecApp(firebase: firebase));
 }
 
 ThemeData _theme(Brightness b) {
@@ -40,7 +41,8 @@ ThemeData _theme(Brightness b) {
 }
 
 class NhacViecApp extends StatelessWidget {
-  const NhacViecApp({super.key});
+  final Future<FirebaseApp> firebase;
+  const NhacViecApp({super.key, required this.firebase});
 
   @override
   Widget build(BuildContext context) {
@@ -58,14 +60,25 @@ class NhacViecApp extends StatelessWidget {
       theme: _theme(Brightness.light),
       darkTheme: _theme(Brightness.dark),
       themeMode: ThemeMode.system,
-      home: StreamBuilder<User?>(
-        stream: FirebaseAuth.instance.authStateChanges(),
-        builder: (context, snap) {
-          if (snap.connectionState == ConnectionState.waiting) {
+      home: FutureBuilder<FirebaseApp>(
+        future: firebase,
+        builder: (context, fb) {
+          if (fb.hasError) {
+            return Scaffold(body: Center(child: Text('Không kết nối được Firebase: ${fb.error}')));
+          }
+          if (!fb.hasData) {
             return const Scaffold(body: Center(child: CircularProgressIndicator()));
           }
-          final user = snap.data;
-          return user == null ? const LoginScreen() : AppShell(user: user);
+          return StreamBuilder<User?>(
+            stream: FirebaseAuth.instance.authStateChanges(),
+            builder: (context, snap) {
+              if (snap.connectionState == ConnectionState.waiting) {
+                return const Scaffold(body: Center(child: CircularProgressIndicator()));
+              }
+              final user = snap.data;
+              return user == null ? const LoginScreen() : AppShell(user: user);
+            },
+          );
         },
       ),
     );

@@ -7,6 +7,7 @@ class RingtoneInfo {
 /// 'default' = am bao thuc mac dinh cua may. Nhac trong may luu dang 'file:/duong/dan'.
 const List<RingtoneInfo> kRingtones = [
   RingtoneInfo('default', 'Âm báo thức mặc định của máy'),
+  RingtoneInfo('vibrate', 'Chỉ rung (không phát nhạc)'),
   RingtoneInfo('bell', 'Chuông ngân'),
   RingtoneInfo('classic', 'Đồng hồ báo thức (bíp bíp)'),
   RingtoneInfo('melody', 'Giai điệu vui'),

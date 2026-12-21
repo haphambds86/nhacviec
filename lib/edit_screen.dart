@@ -228,6 +228,11 @@ class _EditScreenState extends State<EditScreen> {
 
   Future<void> _preview() async {
     await _player.stop();
+    if (_ringtone == 'vibrate') {
+      HapticFeedback.heavyImpact();
+      _msg('Chế độ chỉ rung: chuông sẽ rung, không phát nhạc.');
+      return;
+    }
     if (_ringtone == 'default') {
       _msg('Âm mặc định của máy chỉ nghe được khi chuông reo trên điện thoại.');
       return;

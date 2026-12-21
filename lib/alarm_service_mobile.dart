@@ -7,6 +7,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'press.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:intl/intl.dart';
@@ -130,6 +131,7 @@ class AlarmService {
 
   static String? _audioPath(String ringtone) {
     if (ringtone == 'default') return null;
+    if (ringtone == 'vibrate') return ringtoneAsset('silent'); // file im lang, chi con rung
     if (ringtone.startsWith('file:')) {
       final p = ringtone.substring(5);
       return File(p).existsSync() ? p : null; // may khac khong co file -> dung am mac dinh
@@ -350,7 +352,7 @@ class _RingScreenState extends State<RingScreen> {
     // Neu chuong bi tat tu thanh thong bao thi dong man hinh nay.
     _sub = Alarm.ringing.listen((set) {
       if (!set.alarms.any((a) => a.id == widget.alarm.id) && mounted) {
-        Navigator.of(context).maybePop();
+        _finish();
       }
     });
     if (_data['s'] == true) _startSpeaking();
@@ -388,9 +390,27 @@ class _RingScreenState extends State<RingScreen> {
     super.dispose();
   }
 
+  bool _finishing = false;
+
+  /// Dung giong doc, dong man hinh chuong va dong luon app.
+  Future<void> _finish() async {
+    if (_finishing) return;
+    _finishing = true;
+    _stopped = true;
+    try {
+      await _tts.stop();
+    } catch (_) {}
+    if (mounted) Navigator.of(context).pop();
+    await SystemNavigator.pop();
+  }
+
   Future<void> _stop() async {
-    await Alarm.stop(widget.alarm.id);
-    if (mounted) Navigator.of(context).maybePop();
+    _stopped = true;
+    unawaited(_tts.stop());
+    try {
+      await Alarm.stop(widget.alarm.id);
+    } catch (_) {}
+    await _finish();
   }
 
   Future<void> _done() async {
@@ -408,8 +428,10 @@ class _RingScreenState extends State<RingScreen> {
   }
 
   Future<void> _snooze() async {
+    _stopped = true;
+    unawaited(_tts.stop());
     await AlarmService.snooze(widget.alarm);
-    if (mounted) Navigator.of(context).maybePop();
+    await _finish();
   }
 
   @override
@@ -585,6 +607,15 @@ class _SettingsPageState extends State<_SettingsPage> with WidgetsBindingObserve
             leading: const Icon(Icons.fullscreen),
             title: const Text('Hiện toàn màn hình khi khóa máy'),
             subtitle: const Text('Android 14+: vào Cài đặt ứng dụng → Thông báo / Quyền đặc biệt → bật "Thông báo toàn màn hình"'),
+            trailing: PressScale(child: FilledButton(onPressed: openAppSettings, child: const Text('Mở cài đặt'))),
+          ),
+        ),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.phonelink_lock),
+            title: const Text('Máy Oppo, Realme, Xiaomi, Vivo, Samsung: bật thêm'),
+            subtitle: const Text(
+                'Trong Cài đặt ứng dụng Nhắc việc, bật: Hiển thị trên màn hình khóa, Hiển thị cửa sổ bật lên khi chạy ở nền, Tự khởi động, và đặt Pin là Không hạn chế. Nhờ vậy màn hình chuông hiện đúng và nhanh khi khóa máy.'),
             trailing: PressScale(child: FilledButton(onPressed: openAppSettings, child: const Text('Mở cài đặt'))),
           ),
         ),
