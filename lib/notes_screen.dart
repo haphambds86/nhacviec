@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import 'catalog.dart';
+import 'drag_utils.dart';
 import 'models.dart';
 import 'note_edit_screen.dart';
 import 'press.dart';
@@ -26,6 +27,9 @@ class _NotesScreenState extends State<NotesScreen> {
   List<Category> _cats = [];
   Map<String, int> _linkCount = {};
   final TextEditingController _search = TextEditingController();
+  final ScrollController _scroll = ScrollController();
+  final GlobalKey _viewKey = GlobalKey();
+  late final AutoScroller _scroller = AutoScroller(_scroll, _viewKey);
   String _query = '';
   String _category = '';
   bool _purged = false;
@@ -50,6 +54,7 @@ class _NotesScreenState extends State<NotesScreen> {
     _catSub?.cancel();
     _remSub?.cancel();
     _search.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -64,14 +69,35 @@ class _NotesScreenState extends State<NotesScreen> {
     Navigator.push(
         context,
         MaterialPageRoute(
-            builder: (_) => NoteEditScreen(
-                repo: widget.repo, note: n, isNew: isNew, categories: _cats)));
+            builder: (_) => NoteEditScreen(repo: widget.repo, note: n, isNew: isNew, categories: _cats)));
   }
 
   bool _match(Note n) {
     if (_category.isNotEmpty && n.category != _category) return false;
     if (_query.trim().isNotEmpty && !fold(n.searchText).contains(fold(_query.trim()))) return false;
     return true;
+  }
+
+  void _moveNote(String dragId, String targetId, List<Note> displayed) {
+    final diff = reorderSlots<Note>(
+      displayed: displayed,
+      idOf: (n) => n.id,
+      orderOf: (n) => n.order,
+      dragId: dragId,
+      targetId: targetId,
+    );
+    if (diff.isNotEmpty) widget.repo.setNoteOrders(diff);
+  }
+
+  void _moveCategory(String dragId, String targetId) {
+    final diff = reorderSlots<Category>(
+      displayed: _cats,
+      idOf: (c) => c.id,
+      orderOf: (c) => c.order,
+      dragId: dragId,
+      targetId: targetId,
+    );
+    if (diff.isNotEmpty) widget.repo.setCategoryOrders(diff);
   }
 
   List<Widget> _section(String? title, List<Note> list) {
@@ -95,17 +121,28 @@ class _NotesScreenState extends State<NotesScreen> {
           delegate: SliverChildBuilderDelegate(
             (context, i) {
               final n = list[i];
-              return _NoteCard(
-                note: n,
-                cat: _catOf(n.category),
-                links: _linkCount[n.id] ?? 0,
-                onTap: () => _open(n),
-                onUp: i > 0 ? () => widget.repo.swapNotes(n, list[i - 1]) : null,
-                onDown: i < list.length - 1 ? () => widget.repo.swapNotes(n, list[i + 1]) : null,
-                onPin: () {
-                  n.pinned = !n.pinned;
-                  widget.repo.saveNote(n);
-                },
+              return LayoutBuilder(
+                builder: (context, cons) => DragSlot(
+                  group: 'note',
+                  data: n.id,
+                  width: cons.maxWidth,
+                  height: 206,
+                  scroller: _scroller,
+                  onDrop: (d, t) => _moveNote(d, t, list),
+                  child: PressScale(
+                    scale: 0.97,
+                    child: _NoteCard(
+                      note: n,
+                      cat: _catOf(n.category),
+                      links: _linkCount[n.id] ?? 0,
+                      onTap: () => _open(n),
+                      onPin: () {
+                        n.pinned = !n.pinned;
+                        widget.repo.saveNote(n);
+                      },
+                    ),
+                  ),
+                ),
               );
             },
             childCount: list.length,
@@ -180,54 +217,74 @@ class _NotesScreenState extends State<NotesScreen> {
               child: Row(children: [
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
-                  child: PressScale(child: ChoiceChip(
-                    label: const Text('Mọi nhóm'),
-                    selected: _category.isEmpty,
-                    onSelected: (_) => setState(() => _category = ''),
-                  )),
+                  child: PressScale(
+                    child: ChoiceChip(
+                      label: const Text('Mọi nhóm'),
+                      selected: _category.isEmpty,
+                      onSelected: (_) => setState(() => _category = ''),
+                    ),
+                  ),
                 ),
                 for (final c in _cats)
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
-                    child: PressScale(child: ChoiceChip(
-                      avatar: Icon(catIcon(c.icon), size: 16, color: catColor(c.color).fg),
-                      label: Text(c.name),
-                      selected: _category == c.name,
-                      selectedColor: catColor(c.color).bg,
-                      onSelected: (_) =>
-                          setState(() => _category = _category == c.name ? '' : c.name),
-                    )),
+                    child: DragSlot(
+                      group: 'ncat',
+                      data: c.id,
+                      onDrop: _moveCategory,
+                      child: PressScale(
+                        child: ChoiceChip(
+                          avatar: Icon(catIcon(c.icon), size: 16, color: catColorOf(c).fg),
+                          label: Text(c.name),
+                          selected: _category == c.name,
+                          selectedColor: catColorOf(c).bg,
+                          onSelected: (_) =>
+                              setState(() => _category = _category == c.name ? '' : c.name),
+                        ),
+                      ),
+                    ),
                   ),
               ]),
             ),
           ]),
         ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Text('Giữ vào ghi chú rồi kéo để đổi vị trí',
+                style: Theme.of(context).textTheme.bodySmall),
+          ),
+        ),
         Expanded(
-          child: StreamBuilder<List<Note>>(
-            stream: widget.repo.watchNotes(),
-            builder: (context, snap) {
-              if (snap.hasError) return Center(child: Text('Lỗi tải ghi chú: ${snap.error}'));
-              if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-              if (!_purged) {
-                _purged = true;
-                widget.repo.purgeTrash(snap.data!); // don ghi chu qua 30 ngay trong thung rac
-              }
-              final all = snap.data!.where((n) => !n.deleted).toList();
-              if (all.isEmpty) {
-                return const Center(
-                    child: Text('Chưa có ghi chú nào.\nBấm "Ghi chú" để tạo.',
-                        textAlign: TextAlign.center));
-              }
-              final shown = all.where(_match).toList();
-              if (shown.isEmpty) return const Center(child: Text('Không có ghi chú nào khớp.'));
-              final pinned = shown.where((n) => n.pinned).toList();
-              final others = shown.where((n) => !n.pinned).toList();
-              return CustomScrollView(slivers: [
-                if (pinned.isNotEmpty) ..._section('Đã ghim', pinned),
-                if (others.isNotEmpty) ..._section(pinned.isEmpty ? null : 'Khác', others),
-                const SliverToBoxAdapter(child: SizedBox(height: 88)),
-              ]);
-            },
+          child: Container(
+            key: _viewKey,
+            child: StreamBuilder<List<Note>>(
+              stream: widget.repo.watchNotes(),
+              builder: (context, snap) {
+                if (snap.hasError) return Center(child: Text('Lỗi tải ghi chú: ${snap.error}'));
+                if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+                if (!_purged) {
+                  _purged = true;
+                  widget.repo.purgeTrash(snap.data!); // don ghi chu qua 30 ngay trong thung rac
+                }
+                final all = snap.data!.where((n) => !n.deleted).toList();
+                if (all.isEmpty) {
+                  return const Center(
+                      child: Text('Chưa có ghi chú nào.\nBấm "Ghi chú" để tạo.',
+                          textAlign: TextAlign.center));
+                }
+                final shown = all.where(_match).toList();
+                if (shown.isEmpty) return const Center(child: Text('Không có ghi chú nào khớp.'));
+                final pinned = shown.where((n) => n.pinned).toList();
+                final others = shown.where((n) => !n.pinned).toList();
+                return CustomScrollView(controller: _scroll, slivers: [
+                  if (pinned.isNotEmpty) ..._section('Đã ghim', pinned),
+                  if (others.isNotEmpty) ..._section(pinned.isEmpty ? null : 'Khác', others),
+                  const SliverToBoxAdapter(child: SizedBox(height: 88)),
+                ]);
+              },
+            ),
           ),
         ),
       ]),
@@ -240,7 +297,6 @@ class _NoteCard extends StatelessWidget {
   final Category? cat;
   final int links;
   final VoidCallback onTap, onPin;
-  final VoidCallback? onUp, onDown;
 
   const _NoteCard({
     required this.note,
@@ -248,24 +304,13 @@ class _NoteCard extends StatelessWidget {
     required this.links,
     required this.onTap,
     required this.onPin,
-    required this.onUp,
-    required this.onDown,
   });
 
   @override
   Widget build(BuildContext context) {
-    final t = noteTheme(context, note.color);
+    final t = noteThemeOf(context, legacy: note.color, colorValue: note.colorValue);
     final items = note.items.where((i) => i.text.trim().isNotEmpty).toList();
     final hasTitle = note.title.trim().isNotEmpty;
-    Widget small(IconData ic, VoidCallback? f, String tip) => PIconButton(
-          tooltip: tip,
-          onPressed: f,
-          icon: Icon(ic, color: f == null ? t.ink.withValues(alpha: 0.25) : t.ink),
-          iconSize: 18,
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints(minWidth: 34, minHeight: 30),
-          visualDensity: VisualDensity.compact,
-        );
     return Material(
       color: t.bg,
       shape: RoundedRectangleBorder(
@@ -283,7 +328,9 @@ class _NoteCard extends StatelessWidget {
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Expanded(
                   child: Text(
-                    hasTitle ? note.title.trim() : (note.content.trim().isEmpty && items.isEmpty ? '(ghi chú trống)' : ''),
+                    hasTitle
+                        ? note.title.trim()
+                        : (note.content.trim().isEmpty && items.isEmpty ? '(ghi chú trống)' : ''),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
@@ -295,10 +342,12 @@ class _NoteCard extends StatelessWidget {
                 child: ClipRect(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     if (note.content.trim().isNotEmpty)
-                      Text(note.content.trim(), maxLines: items.isEmpty ? 5 : 2, overflow: TextOverflow.ellipsis),
+                      Text(note.content.trim(),
+                          maxLines: items.isEmpty ? 5 : 2, overflow: TextOverflow.ellipsis),
                     for (final i in items.take(3))
                       Row(children: [
-                        Icon(i.done ? Icons.check_box : Icons.check_box_outline_blank, size: 15, color: t.ink),
+                        Icon(i.done ? Icons.check_box : Icons.check_box_outline_blank,
+                            size: 15, color: t.ink),
                         const SizedBox(width: 4),
                         Expanded(
                           child: Text(i.text.trim(),
@@ -309,7 +358,8 @@ class _NoteCard extends StatelessWidget {
                                   color: i.done ? t.ink.withValues(alpha: 0.6) : t.ink)),
                         ),
                       ]),
-                    if (items.length > 3) Text('+${items.length - 3} mục khác', style: const TextStyle(fontSize: 11)),
+                    if (items.length > 3)
+                      Text('+${items.length - 3} mục khác', style: const TextStyle(fontSize: 11)),
                   ]),
                 ),
               ),
@@ -330,11 +380,16 @@ class _NoteCard extends StatelessWidget {
                   ]),
                 ),
               Row(children: [
-                small(Icons.arrow_upward, onUp, 'Chuyển lên'),
-                small(Icons.arrow_downward, onDown, 'Chuyển xuống'),
                 const Spacer(),
-                small(note.pinned ? Icons.push_pin : Icons.push_pin_outlined, onPin,
-                    note.pinned ? 'Bỏ ghim' : 'Ghim'),
+                PIconButton(
+                  tooltip: note.pinned ? 'Bỏ ghim' : 'Ghim',
+                  onPressed: onPin,
+                  icon: Icon(note.pinned ? Icons.push_pin : Icons.push_pin_outlined, color: t.ink),
+                  iconSize: 18,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 34, minHeight: 30),
+                  visualDensity: VisualDensity.compact,
+                ),
               ]),
             ]),
           ),
@@ -356,8 +411,8 @@ class TrashScreen extends StatelessWidget {
         title: Text(title),
         content: Text(body),
         actions: [
-          PressScale(child: TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy'))),
-          PressScale(child: FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(ok))),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(ok)),
         ],
       ),
     );
@@ -376,7 +431,7 @@ class TrashScreen extends StatelessWidget {
             title: const Text('Thùng rác'),
             actions: [
               if (trash.isNotEmpty)
-                PressScale(child: TextButton(
+                TextButton(
                   style: TextButton.styleFrom(foregroundColor: Theme.of(context).appBarTheme.foregroundColor),
                   onPressed: () async {
                     if (await _confirm(context, 'Dọn sạch thùng rác?',
@@ -385,13 +440,15 @@ class TrashScreen extends StatelessWidget {
                     }
                   },
                   child: const Text('Dọn sạch'),
-                )),
+                ),
             ],
           ),
           body: !snap.hasData
               ? const Center(child: CircularProgressIndicator())
               : trash.isEmpty
-                  ? const Center(child: Text('Thùng rác trống.\nGhi chú đã xóa được giữ 30 ngày.', textAlign: TextAlign.center))
+                  ? const Center(
+                      child: Text('Thùng rác trống.\nGhi chú đã xóa được giữ 30 ngày.',
+                          textAlign: TextAlign.center))
                   : ListView(padding: const EdgeInsets.all(10), children: [
                       for (final n in trash)
                         Card(

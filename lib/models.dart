@@ -5,11 +5,18 @@ import 'package:intl/intl.dart';
 class Category {
   String id;
   String name;
-  int color; // chi so trong kCatColors
-  String icon; // khoa trong kCatIcons
+  int color; // chi so cu trong kCatColors (dung khi colorValue = 0)
+  int colorValue; // mau ARGB do nguoi dung chon (0 = dung chi so cu)
+  String icon; // khoa trong kAllIcons
   double order;
 
-  Category({required this.id, required this.name, this.color = 5, this.icon = 'star', this.order = 0});
+  Category(
+      {required this.id,
+      required this.name,
+      this.color = 5,
+      this.colorValue = 0,
+      this.icon = 'star',
+      this.order = 0});
 
   factory Category.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
     final d = doc.data() ?? {};
@@ -17,12 +24,14 @@ class Category {
       id: doc.id,
       name: (d['name'] ?? '') as String,
       color: ((d['color'] ?? 5) as num).toInt(),
+      colorValue: ((d['colorValue'] ?? 0) as num).toInt(),
       icon: (d['icon'] ?? 'star') as String,
       order: ((d['order'] ?? 0) as num).toDouble(),
     );
   }
 
-  Map<String, dynamic> toMap() => {'name': name, 'color': color, 'icon': icon, 'order': order};
+  Map<String, dynamic> toMap() =>
+      {'name': name, 'color': color, 'colorValue': colorValue, 'icon': icon, 'order': order};
 }
 
 List<Category> defaultCategories() => [
@@ -236,7 +245,8 @@ class Note {
   String title;
   String content;
   List<NoteItem> items;
-  int color; // chi so trong kNoteBg
+  int color; // chi so cu trong kNoteBg
+  int colorValue; // mau ARGB (0 = dung chi so cu / mac dinh)
   bool pinned;
   String category;
   double order;
@@ -250,6 +260,7 @@ class Note {
     this.content = '',
     List<NoteItem>? items,
     this.color = 0,
+    this.colorValue = 0,
     this.pinned = false,
     this.category = '',
     required this.order,
@@ -267,6 +278,7 @@ class Note {
           .map((e) => NoteItem.fromMap(Map<String, dynamic>.from(e as Map)))
           .toList(),
       color: ((d['color'] ?? 0) as num).toInt(),
+      colorValue: ((d['colorValue'] ?? 0) as num).toInt(),
       pinned: (d['pinned'] ?? false) as bool,
       category: (d['category'] ?? '') as String,
       order: ((d['order'] ?? 0) as num).toDouble(),
@@ -280,6 +292,7 @@ class Note {
         'content': content,
         'items': items.map((i) => i.toMap()).toList(),
         'color': color,
+        'colorValue': colorValue,
         'pinned': pinned,
         'category': category,
         'order': order,
@@ -293,6 +306,7 @@ class Note {
         'content': content,
         'items': items.map((i) => i.toMap()).toList(),
         'color': color,
+        'colorValue': colorValue,
         'pinned': pinned,
         'category': category,
       };
@@ -305,6 +319,7 @@ class Note {
             .map((e) => NoteItem.fromMap(Map<String, dynamic>.from(e as Map)))
             .toList(),
         color: ((d['color'] ?? 0) as num).toInt(),
+        colorValue: ((d['colorValue'] ?? 0) as num).toInt(),
         pinned: (d['pinned'] ?? false) as bool,
         category: (d['category'] ?? '').toString(),
         order: order,
@@ -373,4 +388,12 @@ class Space {
       invitedEmails: ((d['invitedEmails'] ?? []) as List).map((e) => e.toString()).toList(),
     );
   }
+}
+
+
+/// Bang mau va icon cua nguoi dung (dung khi tao nhom, ghi chu). Luu trong cai dat ca nhan.
+class Palette {
+  List<int> colors; // ARGB
+  List<String> icons;
+  Palette({required this.colors, required this.icons});
 }

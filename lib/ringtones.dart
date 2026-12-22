@@ -14,6 +14,12 @@ const List<RingtoneInfo> kRingtones = [
   RingtoneInfo('soft', 'Nhẹ nhàng'),
   RingtoneInfo('gentle', 'Chuông gió'),
   RingtoneInfo('urgent', 'Còi khẩn cấp'),
+  RingtoneInfo('harp', 'Đàn hạc'),
+  RingtoneInfo('marimba', 'Marimba'),
+  RingtoneInfo('sunrise', 'Bình minh'),
+  RingtoneInfo('digital', 'Điện tử'),
+  RingtoneInfo('piano', 'Piano nhẹ'),
+  RingtoneInfo('musicbox', 'Hộp nhạc'),
 ];
 
 String ringtoneAsset(String id) => 'assets/ringtones/$id.wav';

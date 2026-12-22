@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
 
+import 'catalog.dart';
 import 'models.dart';
 import 'recurrence.dart';
 
@@ -38,6 +39,47 @@ class Repo {
   Stream<Set<String>> watchMutedSpaces() => _personalMeta
       .snapshots()
       .map((d) => Set<String>.from(((d.data()?['mutedSpaces'] ?? []) as List).map((e) => e.toString())));
+
+  Stream<Map<String, dynamic>> watchPrefs() => _personalMeta.snapshots().map((d) => d.data() ?? {});
+
+  void setPref(String key, Object? value) {
+    unawaited(_personalMeta.set({key: value}, SetOptions(merge: true)).then((_) {}, onError: (Object _) {}));
+  }
+
+  Palette paletteFrom(Map<String, dynamic> prefs) {
+    final c = prefs['paletteColors'];
+    final i = prefs['paletteIcons'];
+    final d = defaultPalette();
+    return Palette(
+      colors: c is List ? c.map((e) => (e as num).toInt()).toList() : d.colors,
+      icons: i is List ? i.map((e) => e.toString()).toList() : d.icons,
+    );
+  }
+
+  Stream<Palette> watchPalette() => watchPrefs().map(paletteFrom);
+
+  Future<Palette> getPalette() async => paletteFrom((await _personalMeta.get()).data() ?? {});
+
+  void setPalette(Palette p) {
+    unawaited(_personalMeta
+        .set({'paletteColors': p.colors, 'paletteIcons': p.icons}, SetOptions(merge: true))
+        .then((_) {}, onError: (Object _) {}));
+  }
+
+  void _applyOrders(CollectionReference<Map<String, dynamic>> col, Map<String, double> orders) {
+    final entries = orders.entries.toList();
+    for (var i = 0; i < entries.length; i += 400) {
+      final batch = FirebaseFirestore.instance.batch();
+      for (final e in entries.skip(i).take(400)) {
+        batch.update(col.doc(e.key), {'order': e.value});
+      }
+      unawaited(batch.commit().then((_) {}, onError: (Object _) {}));
+    }
+  }
+
+  void setReminderOrders(Map<String, double> orders) => _applyOrders(_col, orders);
+  void setNoteOrders(Map<String, double> orders) => _applyOrders(_noteCol, orders);
+  void setCategoryOrders(Map<String, double> orders) => _applyOrders(_catCol, orders);
 
   void setSpaceMuted(String sid, bool muted) {
     unawaited(_personalMeta.set({

@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
-import 'press.dart';
 
 import 'catalog.dart';
 import 'models.dart';
+import 'palette_screen.dart';
+import 'press.dart';
 import 'repo.dart';
 
 class CategoriesScreen extends StatelessWidget {
@@ -10,10 +11,29 @@ class CategoriesScreen extends StatelessWidget {
   const CategoriesScreen({super.key, required this.repo});
 
   Future<void> _edit(BuildContext context, Category? c, List<Category> all) async {
+    Palette pal;
+    try {
+      pal = await repo.getPalette().timeout(const Duration(seconds: 3));
+    } catch (_) {
+      pal = defaultPalette();
+    }
+    if (!context.mounted) return;
     final nameCtl = TextEditingController(text: c?.name ?? '');
-    var color = c?.color ?? 5;
+    var colorValue = c?.colorValue ?? 0;
+    var legacy = c?.color ?? 5;
     var icon = c?.icon ?? 'star';
     String? error;
+    final colors = [
+      ...pal.colors,
+      if (colorValue != 0 && !pal.colors.contains(colorValue)) colorValue,
+    ];
+    final icons = [
+      ...pal.icons,
+      if (!pal.icons.contains(icon)) icon,
+    ];
+    if (colorValue == 0 && c == null) colorValue = colors.isNotEmpty ? colors[5 % colors.length] : 0;
+    CatColor current() => catColorOf(Category(id: '', name: '', color: legacy, colorValue: colorValue));
+
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -30,19 +50,18 @@ class CategoriesScreen extends StatelessWidget {
               const Text('Màu'),
               const SizedBox(height: 6),
               Wrap(spacing: 8, runSpacing: 8, children: [
-                for (var i = 0; i < kCatColors.length; i++)
+                for (final col in colors)
                   GestureDetector(
-                    onTap: () => setS(() => color = i),
+                    onTap: () => setS(() => colorValue = col),
                     child: Container(
                       width: 32,
                       height: 32,
                       decoration: BoxDecoration(
-                        color: kCatColors[i].bg,
+                        color: Color(col),
                         shape: BoxShape.circle,
-                        border: Border.all(
-                            color: kCatColors[i].fg, width: color == i ? 3 : 1),
+                        border: Border.all(color: colorValue == col ? Colors.black87 : Colors.black26, width: colorValue == col ? 3 : 1),
                       ),
-                      child: color == i ? Icon(Icons.check, size: 16, color: kCatColors[i].fg) : null,
+                      child: colorValue == col ? const Icon(Icons.check, size: 16, color: Colors.white) : null,
                     ),
                   ),
               ]),
@@ -50,29 +69,32 @@ class CategoriesScreen extends StatelessWidget {
               const Text('Icon'),
               const SizedBox(height: 6),
               Wrap(spacing: 6, runSpacing: 6, children: [
-                for (final e in kCatIcons.entries)
+                for (final k in icons)
                   InkWell(
                     borderRadius: BorderRadius.circular(8),
-                    onTap: () => setS(() => icon = e.key),
+                    onTap: () => setS(() => icon = k),
                     child: Container(
                       width: 40,
                       height: 40,
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(8),
-                        color: icon == e.key ? catColor(color).bg : null,
+                        color: icon == k ? current().bg : null,
                         border: Border.all(
-                            color: icon == e.key ? catColor(color).fg : Colors.grey.shade400,
-                            width: icon == e.key ? 2 : 0.5),
+                            color: icon == k ? current().fg : Colors.grey.shade400,
+                            width: icon == k ? 2 : 0.5),
                       ),
-                      child: Icon(e.value, color: catColor(color).fg),
+                      child: Icon(catIcon(k), color: current().fg),
                     ),
                   ),
               ]),
+              const SizedBox(height: 8),
+              const Text('Muốn thêm hoặc xóa màu, icon? Vào "Màu sắc và icon" ở góc trên của màn hình Quản lý nhóm.',
+                  style: TextStyle(fontSize: 12)),
             ]),
           ),
           actions: [
-            PressScale(child: TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy'))),
-            PressScale(child: FilledButton(
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
+            FilledButton(
               onPressed: () {
                 final name = nameCtl.text.trim();
                 if (name.isEmpty) {
@@ -87,7 +109,7 @@ class CategoriesScreen extends StatelessWidget {
                 Navigator.pop(ctx, true);
               },
               child: const Text('Lưu'),
-            )),
+            ),
           ],
         ),
       ),
@@ -97,11 +119,18 @@ class CategoriesScreen extends StatelessWidget {
     if (c == null) {
       final maxOrder = all.isEmpty ? 0.0 : all.map((e) => e.order).reduce((a, b) => a > b ? a : b);
       repo.saveCategory(Category(
-          id: repo.newCategoryId(), name: name, color: color, icon: icon, order: maxOrder + 1));
+          id: repo.newCategoryId(),
+          name: name,
+          color: legacy,
+          colorValue: colorValue,
+          icon: icon,
+          order: maxOrder + 1));
     } else {
       final oldName = c.name;
       await repo.renameCategory(
-          oldName, Category(id: c.id, name: name, color: color, icon: icon, order: c.order));
+          oldName,
+          Category(
+              id: c.id, name: name, color: legacy, colorValue: colorValue, icon: icon, order: c.order));
     }
   }
 
@@ -111,10 +140,10 @@ class CategoriesScreen extends StatelessWidget {
       builder: (ctx) => AlertDialog(
         title: Text('Xóa nhóm "${c.name}"?'),
         content: const Text(
-            'Các nhắc việc thuộc nhóm này sẽ không bị xóa, chỉ chuyển về "Không phân loại".'),
+            'Các nhắc việc và ghi chú thuộc nhóm này sẽ không bị xóa, chỉ chuyển về "Không phân loại".'),
         actions: [
-          PressScale(child: TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy'))),
-          PressScale(child: FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Xóa nhóm'))),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Xóa nhóm')),
         ],
       ),
     );
@@ -128,7 +157,17 @@ class CategoriesScreen extends StatelessWidget {
       builder: (context, snap) {
         final cats = snap.data ?? const <Category>[];
         return Scaffold(
-          appBar: AppBar(title: const Text('Quản lý nhóm')),
+          appBar: AppBar(
+            title: const Text('Quản lý nhóm'),
+            actions: [
+              PIconButton(
+                tooltip: 'Màu sắc và icon',
+                icon: const Icon(Icons.palette_outlined),
+                onPressed: () => Navigator.push(
+                    context, MaterialPageRoute(builder: (_) => PaletteScreen(repo: repo))),
+              ),
+            ],
+          ),
           floatingActionButton: PFab(
             icon: const Icon(Icons.add),
             label: const Text('Thêm nhóm'),
@@ -144,8 +183,8 @@ class CategoriesScreen extends StatelessWidget {
                           elevation: 0,
                           child: ListTile(
                             leading: CircleAvatar(
-                              backgroundColor: catColor(c.color).bg,
-                              child: Icon(catIcon(c.icon), color: catColor(c.color).fg),
+                              backgroundColor: catColorOf(c).bg,
+                              child: Icon(catIcon(c.icon), color: catColorOf(c).fg),
                             ),
                             title: Text(c.name),
                             trailing: Row(mainAxisSize: MainAxisSize.min, children: [

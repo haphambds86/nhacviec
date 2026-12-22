@@ -16,6 +16,10 @@ for p in perms:
         add += '    ' + line + '\n'
 s = re.sub(r'(<manifest[^>]*>\s*\n)', lambda m: m.group(1) + add, s, count=1)
 
+# Tat Impeller (do hoa moi) vi mot so may Realme/Oppo bi mang hinh den hoac cham khi mo qua man hinh khoa.
+if 'EnableImpeller' not in s:
+    s = re.sub(r'(<application[^>]*>)', lambda m: m.group(1) + '\n        <meta-data android:name="io.flutter.embedding.android.EnableImpeller" android:value="false" />', s, count=1)
+
 if 'android:showWhenLocked' not in s:
     s = s.replace('<activity', '<activity\n            android:showWhenLocked="true"\n            android:turnScreenOn="true"', 1)
 s = re.sub(r'android:label="[^"]*"', 'android:label="Nhắc việc"', s, count=1)

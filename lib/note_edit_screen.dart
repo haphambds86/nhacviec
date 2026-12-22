@@ -32,6 +32,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   late List<NoteItem> _items;
   final Map<String, TextEditingController> _ictl = {};
   late int _color;
+  late int _colorValue;
   late bool _pinned;
   late String _category;
   Timer? _timer;
@@ -50,6 +51,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       _ictl[i.id] = TextEditingController(text: i.text);
     }
     _color = n.color;
+    _colorValue = n.colorValue;
     _pinned = n.pinned;
     _category = n.category;
     _persisted = !widget.isNew;
@@ -73,6 +75,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     n.content = _content.text;
     n.items = [for (final i in _items) NoteItem(id: i.id, text: _ictl[i.id]?.text ?? i.text, done: i.done)];
     n.color = _color;
+    n.colorValue = _colorValue;
     n.pinned = _pinned;
     n.category = _category;
     return n;
@@ -175,7 +178,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final t = noteTheme(context, _color);
+    final t = noteThemeOf(context, legacy: _color, colorValue: _colorValue);
     final cats = [
       for (final c in widget.categories) c.name,
       if (_category.isNotEmpty && !widget.categories.any((c) => c.name == _category)) _category,
@@ -274,26 +277,44 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          const Text('Màu:'),
-          for (var i = 0; i < kNoteBg.length; i++)
-            GestureDetector(
-              onTap: () {
-                setState(() => _color = i);
+        StreamBuilder<Palette>(
+          stream: widget.repo.watchPalette(),
+          builder: (context, snap) {
+            final pal = snap.data ?? defaultPalette();
+            final colors = [...pal.colors, if (_colorValue != 0 && !pal.colors.contains(_colorValue)) _colorValue];
+            Widget dot(Color fill, bool selected, VoidCallback onTap) => GestureDetector(
+                  onTap: onTap,
+                  child: Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: fill,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: selected ? kPurple : Colors.grey, width: selected ? 3 : 1),
+                    ),
+                    child: selected ? const Icon(Icons.check, size: 16, color: kPurple) : null,
+                  ),
+                );
+            return Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              const Text('Màu:'),
+              dot(noteTheme(context, 0).bg, _colorValue == 0 && _color == 0, () {
+                setState(() {
+                  _color = 0;
+                  _colorValue = 0;
+                });
                 _changed();
-              },
-              child: Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(
-                  color: noteTheme(context, i).bg,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: _color == i ? kPurple : Colors.grey, width: _color == i ? 3 : 1),
-                ),
-                child: _color == i ? const Icon(Icons.check, size: 16, color: kPurple) : null,
-              ),
-            ),
-        ]),
+              }),
+              for (final c in colors)
+                dot(noteThemeOf(context, colorValue: c).bg, _colorValue == c, () {
+                  setState(() {
+                    _color = 0;
+                    _colorValue = c;
+                  });
+                  _changed();
+                }),
+            ]);
+          },
+        ),
         const SizedBox(height: 12),
         DropdownButtonFormField<String>(
           isExpanded: true,

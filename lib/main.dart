@@ -13,12 +13,13 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Firebase khoi dong song song de man hinh chuong len nhanh nhat co the.
   final firebase = Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  runApp(NhacViecApp(firebase: firebase));
+  // Khoi tao chuong sau khi giao dien da len de mo app nhanh hon.
   try {
     await AlarmService.init();
   } catch (e) {
     debugPrint('Khoi tao bao thuc loi: $e');
   }
-  runApp(NhacViecApp(firebase: firebase));
 }
 
 ThemeData _theme(Brightness b) {

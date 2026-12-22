@@ -91,10 +91,57 @@ class AlarmService {
   static Future<void> init() async {
     await Alarm.init();
     Alarm.ringing.listen((set) {
+      if (set.alarms.isEmpty) stopSpeech();
       for (final a in set.alarms) {
+        startSpeech(a);
         _show(a);
       }
     });
+  }
+
+  // ---------------- Doc noi dung (chay doc lap voi man hinh chuong) ----------------
+  static final FlutterTts _speakTts = FlutterTts();
+  static int? _speechId;
+  static int _speechToken = 0;
+
+  static Future<void> startSpeech(AlarmSettings a) async {
+    if (_speechId == a.id) return;
+    var d = <String, dynamic>{};
+    try {
+      d = Map<String, dynamic>.from(jsonDecode(a.payload ?? '{}') as Map);
+    } catch (_) {}
+    if (d['s'] != true) return;
+    final text = (d['t'] ?? '').toString().trim();
+    if (text.isEmpty) return;
+    _speechId = a.id;
+    final token = ++_speechToken;
+    final lead = ((d['lead'] ?? 0) as num) > 0;
+    final count = ((d['sc'] ?? 3) as num).toInt(); // 0 = doc den khi tat chuong
+    final gap = ((d['sg'] ?? 2) as num).toInt(); // 0 = lien tuc
+    try {
+      await _applyVoice(_speakTts, (d['v'] ?? '').toString(), (d['sr'] ?? 'normal').toString());
+      await _speakTts.awaitSpeakCompletion(true);
+      // Doi may on dinh mot chut de nhung tu dau khong bi nuot/giat.
+      await Future.delayed(const Duration(milliseconds: 1200));
+      var n = 0;
+      while (token == _speechToken) {
+        await _speakTts.speak(', ${lead ? 'Sắp đến giờ. $text' : text}');
+        n++;
+        if (count > 0 && n >= count) break;
+        if (token != _speechToken) break;
+        await Future.delayed(Duration(milliseconds: gap == 0 ? 300 : gap * 1000));
+      }
+    } catch (e) {
+      debugPrint('Doc noi dung loi: $e');
+    }
+  }
+
+  static Future<void> stopSpeech() async {
+    _speechToken++;
+    _speechId = null;
+    try {
+      await _speakTts.stop();
+    } catch (_) {}
   }
 
   static void _show(AlarmSettings a, [int tries = 0]) {
@@ -160,9 +207,9 @@ class AlarmService {
       allowSameSecondScheduling: true,
       androidSnoozeDuration: kSnooze,
       payload: jsonEncode(payload),
+      // Khong dat am luong he thong (volume = null) de khong hien thanh chinh am luong khi tat chuong.
       volumeSettings: VolumeSettings.fade(
-        volume: 0.9,
-        fadeDuration: const Duration(seconds: 10),
+        fadeDuration: const Duration(seconds: 6),
         volumeEnforced: false,
       ),
       notificationSettings: NotificationSettings(
@@ -236,8 +283,8 @@ class AlarmService {
     }
   }
 
-  static const int _windowDays = 45;
-  static const int _maxAlarms = 400;
+  static const int _windowDays = 14;
+  static const int _maxAlarms = 200;
 
   static Future<void> _doSync(List<Reminder> list, Map<String, Note> notes) async {
     final now = DateTime.now();
@@ -335,9 +382,7 @@ class RingScreen extends StatefulWidget {
 }
 
 class _RingScreenState extends State<RingScreen> {
-  final FlutterTts _tts = FlutterTts();
   StreamSubscription? _sub;
-  bool _stopped = false;
   Map<String, dynamic> _data = {};
 
   bool get _isLead => ((_data['lead'] ?? 0) as num) > 0;
@@ -355,38 +400,12 @@ class _RingScreenState extends State<RingScreen> {
         _finish();
       }
     });
-    if (_data['s'] == true) _startSpeaking();
-  }
-
-  Future<void> _startSpeaking() async {
-    try {
-      await _applyVoice(_tts, (_data['v'] ?? '').toString(), (_data['sr'] ?? 'normal').toString());
-      await _tts.awaitSpeakCompletion(true);
-      final count = ((_data['sc'] ?? 3) as num).toInt(); // 0 = doc den khi tat chuong
-      final gap = ((_data['sg'] ?? 2) as num).toInt(); // 0 = lien tuc
-      var n = 0;
-      while (!_stopped && mounted) {
-        await _speakOnce();
-        n++;
-        if (count > 0 && n >= count) break;
-        await Future.delayed(Duration(milliseconds: gap == 0 ? 300 : gap * 1000));
-      }
-    } catch (e) {
-      debugPrint('TTS loi: $e');
-    }
-  }
-
-  Future<void> _speakOnce() async {
-    final t = (_data['t'] ?? '').toString().trim();
-    if (t.isEmpty) return;
-    await _tts.speak(_isLead ? 'Sắp đến giờ. $t' : t);
+    AlarmService.startSpeech(widget.alarm); // neu chua doc thi bat dau doc
   }
 
   @override
   void dispose() {
-    _stopped = true;
     _sub?.cancel();
-    _tts.stop();
     super.dispose();
   }
 
@@ -396,17 +415,13 @@ class _RingScreenState extends State<RingScreen> {
   Future<void> _finish() async {
     if (_finishing) return;
     _finishing = true;
-    _stopped = true;
-    try {
-      await _tts.stop();
-    } catch (_) {}
+    await AlarmService.stopSpeech();
     if (mounted) Navigator.of(context).pop();
     await SystemNavigator.pop();
   }
 
   Future<void> _stop() async {
-    _stopped = true;
-    unawaited(_tts.stop());
+    unawaited(AlarmService.stopSpeech());
     try {
       await Alarm.stop(widget.alarm.id);
     } catch (_) {}
@@ -414,22 +429,26 @@ class _RingScreenState extends State<RingScreen> {
   }
 
   Future<void> _done() async {
+    unawaited(AlarmService.stopSpeech());
+    try {
+      await Alarm.stop(widget.alarm.id); // tat chuong truoc, ghi du lieu sau
+    } catch (_) {}
     try {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       if (uid != null && _canMarkDone) {
         final sp = (_data['sp'] ?? '').toString();
-        await Repo(uid, spaceId: sp.isEmpty ? null : sp).markDoneOccurrence(
-            _data['rid'].toString(), _data['sid'].toString(), _data['od'].toString());
+        await Repo(uid, spaceId: sp.isEmpty ? null : sp)
+            .markDoneOccurrence(_data['rid'].toString(), _data['sid'].toString(), _data['od'].toString())
+            .timeout(const Duration(seconds: 2));
       }
     } catch (e) {
       debugPrint('Danh dau xong loi: $e');
     }
-    await _stop();
+    await _finish();
   }
 
   Future<void> _snooze() async {
-    _stopped = true;
-    unawaited(_tts.stop());
+    unawaited(AlarmService.stopSpeech());
     await AlarmService.snooze(widget.alarm);
     await _finish();
   }

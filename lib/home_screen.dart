@@ -6,13 +6,14 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import 'alarm_service.dart';
-import 'press.dart';
 import 'backup_screen.dart';
 import 'catalog.dart';
 import 'categories_screen.dart';
+import 'drag_utils.dart';
 import 'edit_screen.dart';
 import 'models.dart';
 import 'note_edit_screen.dart';
+import 'press.dart';
 import 'recurrence.dart';
 import 'repo.dart';
 import 'util.dart';
@@ -47,9 +48,26 @@ class _HomeScreenState extends State<HomeScreen> {
   late final Repo repo;
   StreamSubscription<List<Category>>? _catSub;
   StreamSubscription<List<Note>>? _noteSub;
+  StreamSubscription<Map<String, dynamic>>? _prefSub;
   List<Category> _cats = [];
   Map<String, Note> _notes = {};
+  bool _manual = false; // true: theo thu tu nguoi dung keo tha
+  List<StatusFilter> _statusOrder = [
+    StatusFilter.upcoming,
+    StatusFilter.past,
+    StatusFilter.done,
+    StatusFilter.off,
+  ];
   final TextEditingController _search = TextEditingController();
+  final ScrollController _scroll = ScrollController();
+  final ScrollController _statusScroll = ScrollController();
+  final ScrollController _catScroll = ScrollController();
+  final GlobalKey _listKey = GlobalKey();
+  final GlobalKey _statusKey = GlobalKey();
+  final GlobalKey _catKey = GlobalKey();
+  late final AutoScroller _listScroller = AutoScroller(_scroll, _listKey);
+  late final AutoScroller _statusScroller = AutoScroller(_statusScroll, _statusKey, axis: Axis.horizontal);
+  late final AutoScroller _catScroller = AutoScroller(_catScroll, _catKey, axis: Axis.horizontal);
   String _query = '';
   StatusFilter _status = StatusFilter.all;
   String _category = ''; // '' = tat ca nhom
@@ -69,13 +87,37 @@ class _HomeScreenState extends State<HomeScreen> {
       };
       if (mounted) setState(() {});
     });
+    _prefSub = repo.watchPrefs().listen((p) {
+      final order = p['statusOrder'];
+      final names = order is List ? order.map((e) => e.toString()).toList() : <String>[];
+      final list = <StatusFilter>[
+        for (final n in names)
+          ...StatusFilter.values.where((f) => f.name == n && f != StatusFilter.all),
+      ];
+      for (final f in [StatusFilter.upcoming, StatusFilter.past, StatusFilter.done, StatusFilter.off]) {
+        if (!list.contains(f)) list.add(f);
+      }
+      if (mounted) {
+        setState(() {
+          _manual = p['sortManual'] == true;
+          _statusOrder = list;
+        });
+      }
+    }, onError: (_) {});
   }
 
   @override
   void dispose() {
     _catSub?.cancel();
     _noteSub?.cancel();
+    _prefSub?.cancel();
     _search.dispose();
+    _scroll.dispose();
+    _statusScroll.dispose();
+    _catScroll.dispose();
+    _listScroller.stop();
+    _statusScroller.stop();
+    _catScroller.stop();
     super.dispose();
   }
 
@@ -105,6 +147,59 @@ class _HomeScreenState extends State<HomeScreen> {
     return true;
   }
 
+  // ---------- keo tha ----------
+  void _moveReminder(String dragId, String targetId, List<Reminder> displayed, List<Reminder> all, DateTime now) {
+    final orders = <String, double>{};
+    if (_manual) {
+      for (final r in all) {
+        orders[r.id] = r.order;
+      }
+    } else {
+      // Lan keo dau tien: chot thu tu tu dong hien tai lam thu tu goc.
+      final seq = sortByTime(all, now);
+      for (var i = 0; i < seq.length; i++) {
+        orders[seq[i].id] = (i + 1).toDouble();
+      }
+    }
+    final arranged = List<Reminder>.of(displayed);
+    final from = arranged.indexWhere((r) => r.id == dragId);
+    final to = arranged.indexWhere((r) => r.id == targetId);
+    if (from < 0 || to < 0 || from == to) return;
+    final item = arranged.removeAt(from);
+    arranged.insert(to, item);
+    final slots = displayed.map((r) => orders[r.id]!).toList()..sort();
+    for (var i = 0; i < arranged.length; i++) {
+      orders[arranged[i].id] = slots[i];
+    }
+    final diff = {
+      for (final r in all)
+        if (orders[r.id] != r.order) r.id: orders[r.id]!
+    };
+    if (diff.isNotEmpty) repo.setReminderOrders(diff);
+    if (!_manual) repo.setPref('sortManual', true);
+  }
+
+  void _moveStatus(String dragName, String targetName) {
+    final list = _statusOrder.map((f) => f.name).toList();
+    final from = list.indexOf(dragName);
+    final to = list.indexOf(targetName);
+    if (from < 0 || to < 0 || from == to) return;
+    final item = list.removeAt(from);
+    list.insert(to, item);
+    repo.setPref('statusOrder', list);
+  }
+
+  void _moveCategory(String dragId, String targetId) {
+    final diff = reorderSlots<Category>(
+      displayed: _cats,
+      idOf: (c) => c.id,
+      orderOf: (c) => c.order,
+      dragId: dragId,
+      targetId: targetId,
+    );
+    if (diff.isNotEmpty) repo.setCategoryOrders(diff);
+  }
+
   Widget _filters() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
@@ -131,49 +226,92 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         const SizedBox(height: 6),
         SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(children: [
-            for (final f in StatusFilter.values)
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: PressScale(child: ChoiceChip(
-                  label: Text(_filterNames[f]!),
-                  selected: _status == f,
-                  selectedColor: kPurple,
-                  labelStyle: TextStyle(color: _status == f ? Colors.white : null),
-                  checkmarkColor: Colors.white,
-                  onSelected: (_) => setState(() => _status = f),
-                )),
-              ),
-          ]),
-        ),
-        SingleChildScrollView(
+          key: _statusKey,
+          controller: _statusScroll,
           scrollDirection: Axis.horizontal,
           child: Row(children: [
             Padding(
               padding: const EdgeInsets.only(right: 6),
-              child: PressScale(child: ChoiceChip(
-                label: const Text('Mọi nhóm'),
-                selected: _category.isEmpty,
-                onSelected: (_) => setState(() => _category = ''),
-              )),
+              child: PressScale(child: _statusChip(StatusFilter.all)),
+            ),
+            for (final f in _statusOrder)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: DragSlot(
+                  group: 'status',
+                  data: f.name,
+                  scroller: _statusScroller,
+                  onDrop: _moveStatus,
+                  child: PressScale(child: _statusChip(f)),
+                ),
+              ),
+          ]),
+        ),
+        SingleChildScrollView(
+          key: _catKey,
+          controller: _catScroll,
+          scrollDirection: Axis.horizontal,
+          child: Row(children: [
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: PressScale(
+                child: ChoiceChip(
+                  label: const Text('Mọi nhóm'),
+                  selected: _category.isEmpty,
+                  onSelected: (_) => setState(() => _category = ''),
+                ),
+              ),
             ),
             for (final c in _cats)
               Padding(
                 padding: const EdgeInsets.only(right: 6),
-                child: PressScale(child: ChoiceChip(
-                  avatar: Icon(catIcon(c.icon), size: 16, color: catColor(c.color).fg),
-                  label: Text(c.name),
-                  selected: _category == c.name,
-                  selectedColor: catColor(c.color).bg,
-                  onSelected: (_) => setState(() => _category = _category == c.name ? '' : c.name),
-                )),
+                child: DragSlot(
+                  group: 'cat',
+                  data: c.id,
+                  scroller: _catScroller,
+                  onDrop: _moveCategory,
+                  child: PressScale(
+                    child: ChoiceChip(
+                      avatar: Icon(catIcon(c.icon), size: 16, color: catColorOf(c).fg),
+                      label: Text(c.name),
+                      selected: _category == c.name,
+                      selectedColor: catColorOf(c).bg,
+                      onSelected: (_) =>
+                          setState(() => _category = _category == c.name ? '' : c.name),
+                    ),
+                  ),
+                ),
               ),
           ]),
         ),
+        if (_manual)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Row(children: [
+              const Icon(Icons.pan_tool_alt_outlined, size: 16),
+              const SizedBox(width: 6),
+              const Expanded(child: Text('Đang sắp xếp thủ công', style: TextStyle(fontSize: 13))),
+              PressScale(
+                child: TextButton.icon(
+                  onPressed: () => repo.setPref('sortManual', false),
+                  icon: const Icon(Icons.auto_mode, size: 18),
+                  label: const Text('Về tự động'),
+                ),
+              ),
+            ]),
+          ),
       ]),
     );
   }
+
+  Widget _statusChip(StatusFilter f) => ChoiceChip(
+        label: Text(_filterNames[f]!),
+        selected: _status == f,
+        selectedColor: kPurple,
+        labelStyle: TextStyle(color: _status == f ? Colors.white : null),
+        checkmarkColor: Colors.white,
+        onSelected: (_) => setState(() => _status = f),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -230,7 +368,7 @@ class _HomeScreenState extends State<HomeScreen> {
         label: const Text('Thêm nhắc việc'),
         onPressed: () async {
           final list = await repo.watch().first;
-          final maxOrder = list.isEmpty ? 0.0 : list.last.order;
+          final maxOrder = list.isEmpty ? 0.0 : list.map((r) => r.order).reduce((a, b) => a > b ? a : b);
           if (!context.mounted) return;
           Navigator.push(
               context,
@@ -245,74 +383,94 @@ class _HomeScreenState extends State<HomeScreen> {
       body: Column(children: [
         _filters(),
         Expanded(
-          child: StreamBuilder<List<Reminder>>(
-            stream: repo.watch(),
-            builder: (context, snap) {
-              if (snap.hasError) {
-                return Center(child: Text('Lỗi tải dữ liệu: ${snap.error}'));
-              }
-              if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-              final all = snap.data!;
-              if (all.isEmpty) {
-                return const Center(
-                    child: Text('Chưa có nhắc việc nào.\nBấm "Thêm nhắc việc" để bắt đầu.',
-                        textAlign: TextAlign.center));
-              }
-              final now = DateTime.now();
-              final items = sortByTime(all.where((r) => _match(r, now)).toList(), now);
-              if (items.isEmpty) {
-                return const Center(child: Text('Không có nhắc việc nào khớp bộ lọc.'));
-              }
-              return ListView.builder(
-                padding: const EdgeInsets.fromLTRB(6, 4, 6, 88),
-                itemCount: items.length,
-                itemBuilder: (context, i) {
-                  final r = items[i];
-                  final st = statusOf(r, now);
-                  final isDone = st == RStatus.done;
-                  return PressScale(scale: 0.985, child: _ReminderCard(
-                    reminder: r,
-                    cat: _catOf(r.category),
-                    note: _notes[r.noteId],
-                    onOpenNote: _notes[r.noteId] == null
-                        ? null
-                        : () => Navigator.push(
+          child: Container(
+            key: _listKey,
+            child: StreamBuilder<List<Reminder>>(
+              stream: repo.watch(),
+              builder: (context, snap) {
+                if (snap.hasError) {
+                  return Center(child: Text('Lỗi tải dữ liệu: ${snap.error}'));
+                }
+                if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+                final all = snap.data!;
+                if (all.isEmpty) {
+                  return const Center(
+                      child: Text('Chưa có nhắc việc nào.\nBấm "Thêm nhắc việc" để bắt đầu.',
+                          textAlign: TextAlign.center));
+                }
+                final now = DateTime.now();
+                final filtered = all.where((r) => _match(r, now)).toList();
+                final items = _manual
+                    ? (List<Reminder>.of(filtered)..sort((a, b) => a.order.compareTo(b.order)))
+                    : sortByTime(filtered, now);
+                if (items.isEmpty) {
+                  return const Center(child: Text('Không có nhắc việc nào khớp bộ lọc.'));
+                }
+                return ListView.builder(
+                  controller: _scroll,
+                  padding: const EdgeInsets.fromLTRB(6, 4, 6, 88),
+                  itemCount: items.length,
+                  itemBuilder: (context, i) {
+                    final r = items[i];
+                    final st = statusOf(r, now);
+                    final isDone = st == RStatus.done;
+                    final card = PressScale(
+                      scale: 0.985,
+                      child: _ReminderCard(
+                        reminder: r,
+                        cat: _catOf(r.category),
+                        note: _notes[r.noteId],
+                        onOpenNote: _notes[r.noteId] == null
+                            ? null
+                            : () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                    builder: (_) => NoteEditScreen(
+                                        repo: repo,
+                                        note: _notes[r.noteId]!,
+                                        isNew: false,
+                                        categories: _cats))),
+                        now: now,
+                        status: st,
+                        onToggle: (v) => repo.setEnabled(r, v),
+                        onDone: () => isDone ? repo.reopen(r) : repo.markReminderDone(r),
+                        onEdit: () => Navigator.push(
                             context,
                             MaterialPageRoute(
-                                builder: (_) => NoteEditScreen(
-                                    repo: repo,
-                                    note: _notes[r.noteId]!,
-                                    isNew: false,
-                                    categories: _cats))),
-                    now: now,
-                    status: st,
-                    onToggle: (v) => repo.setEnabled(r, v),
-                    onDone: () => isDone ? repo.reopen(r) : repo.markReminderDone(r),
-                    onEdit: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => EditScreen(
-                                repo: repo, categories: _cats, reminder: r, isNew: false))),
-                    onDelete: () async {
-                      final ok = await showDialog<bool>(
-                        context: context,
-                        builder: (c) => AlertDialog(
-                          title: const Text('Xóa nhắc việc?'),
-                          content: Text(r.title.isEmpty ? '(không có tiêu đề)' : r.title),
-                          actions: [
-                            PressScale(child: TextButton(
-                                onPressed: () => Navigator.pop(c, false), child: const Text('Hủy'))),
-                            PressScale(child: FilledButton(
-                                onPressed: () => Navigator.pop(c, true), child: const Text('Xóa'))),
-                          ],
-                        ),
-                      );
-                      if (ok == true) await repo.delete(r);
-                    },
-                  ));
-                },
-              );
-            },
+                                builder: (_) =>
+                                    EditScreen(repo: repo, categories: _cats, reminder: r, isNew: false))),
+                        onDelete: () async {
+                          final ok = await showDialog<bool>(
+                            context: context,
+                            builder: (c) => AlertDialog(
+                              title: const Text('Xóa nhắc việc?'),
+                              content: Text(r.title.isEmpty ? '(không có tiêu đề)' : r.title),
+                              actions: [
+                                TextButton(
+                                    onPressed: () => Navigator.pop(c, false), child: const Text('Hủy')),
+                                FilledButton(
+                                    onPressed: () => Navigator.pop(c, true), child: const Text('Xóa')),
+                              ],
+                            ),
+                          );
+                          if (ok == true) await repo.delete(r);
+                        },
+                      ),
+                    );
+                    return LayoutBuilder(
+                      builder: (context, cons) => DragSlot(
+                        group: 'rem',
+                        data: r.id,
+                        width: cons.maxWidth,
+                        scroller: _listScroller,
+                        onDrop: (d, t) => _moveReminder(d, t, items, all, now),
+                        child: card,
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
           ),
         ),
       ]),
@@ -348,7 +506,7 @@ class _ReminderCard extends StatelessWidget {
     final r = reminder;
     final isDone = status == RStatus.done;
     final dim = (r.enabled && !isDone) ? 1.0 : 0.55;
-    final cc = cat == null ? const CatColor(Color(0xFFEEEDFE), kPurple) : catColor(cat!.color);
+    final cc = catColorOf(cat);
     final next = nextOfReminder(r, now);
 
     String timeText;
@@ -394,17 +552,20 @@ class _ReminderCard extends StatelessWidget {
                     Text(r.title.isEmpty ? '(không có tiêu đề)' : r.title,
                         style: Theme.of(context).textTheme.titleMedium?.copyWith(
                             decoration: isDone ? TextDecoration.lineThrough : null)),
-                    Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
-                      Text(timeText,
-                          style: TextStyle(
-                              fontSize: isDone || next == null ? 15 : 24,
-                              fontWeight: FontWeight.w600,
-                              color: timeColor)),
-                      if (subText.isNotEmpty) ...[
-                        const SizedBox(width: 8),
-                        Text(subText, style: Theme.of(context).textTheme.bodySmall),
-                      ],
-                    ]),
+                    Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Text(timeText,
+                              style: TextStyle(
+                                  fontSize: isDone || next == null ? 15 : 24,
+                                  fontWeight: FontWeight.w600,
+                                  color: timeColor)),
+                          if (subText.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Text(subText, style: Theme.of(context).textTheme.bodySmall),
+                          ],
+                        ]),
                   ]),
                 ),
               ]),
@@ -436,15 +597,17 @@ class _ReminderCard extends StatelessWidget {
                     label: Text(chipText(s, now)),
                   ),
                 if (note != null)
-                  PressScale(child: ActionChip(
-                    visualDensity: VisualDensity.compact,
-                    backgroundColor: const Color(0xFFFAEEDA),
-                    side: BorderSide.none,
-                    avatar: const Icon(Icons.sticky_note_2_outlined, size: 16, color: Color(0xFF854F0B)),
-                    labelStyle: const TextStyle(color: Color(0xFF854F0B), fontSize: 12),
-                    label: Text('Ghi chú: ${note!.displayTitle}', overflow: TextOverflow.ellipsis),
-                    onPressed: onOpenNote,
-                  )),
+                  PressScale(
+                    child: ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      backgroundColor: const Color(0xFFFAEEDA),
+                      side: BorderSide.none,
+                      avatar: const Icon(Icons.sticky_note_2_outlined, size: 16, color: Color(0xFF854F0B)),
+                      labelStyle: const TextStyle(color: Color(0xFF854F0B), fontSize: 12),
+                      label: Text('Ghi chú: ${note!.displayTitle}', overflow: TextOverflow.ellipsis),
+                      onPressed: onOpenNote,
+                    ),
+                  ),
               ]),
             ),
             Row(children: [

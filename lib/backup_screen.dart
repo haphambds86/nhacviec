@@ -116,6 +116,7 @@ class _BackupScreenState extends State<BackupScreen> {
             id: widget.repo.newCategoryId(),
             name: name,
             color: ((m['color'] ?? 5) as num).toInt(),
+            colorValue: ((m['colorValue'] ?? 0) as num).toInt(),
             icon: (m['icon'] ?? 'star').toString(),
             order: catOrder));
       }

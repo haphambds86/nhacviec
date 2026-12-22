@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'models.dart';
+
 class CatColor {
   final Color bg;
   final Color fg;
@@ -17,7 +19,8 @@ const List<CatColor> kCatColors = [
   CatColor(Color(0xFFEFEFEF), Color(0xFF5E5E5E)), // xam
 ];
 
-const Map<String, IconData> kCatIcons = {
+/// Tat ca icon co the chon. Nguoi dung chon ra danh sach rieng cua minh (Palette.icons).
+const Map<String, IconData> kAllIcons = {
   'work': Icons.work_outline,
   'home': Icons.home_outlined,
   'user': Icons.person_outline,
@@ -32,10 +35,103 @@ const Map<String, IconData> kCatIcons = {
   'pets': Icons.pets_outlined,
   'fitness': Icons.fitness_center_outlined,
   'money': Icons.savings_outlined,
+  'alarm': Icons.alarm,
+  'notifications': Icons.notifications_outlined,
+  'school': Icons.school_outlined,
+  'restaurant': Icons.restaurant_outlined,
+  'cafe': Icons.local_cafe_outlined,
+  'medication': Icons.medication_outlined,
+  'hospital': Icons.local_hospital_outlined,
+  'event': Icons.event_outlined,
+  'celebration': Icons.celebration_outlined,
+  'music': Icons.music_note_outlined,
+  'movie': Icons.movie_outlined,
+  'soccer': Icons.sports_soccer_outlined,
+  'beach': Icons.beach_access_outlined,
+  'payments': Icons.payments_outlined,
+  'bank': Icons.account_balance_outlined,
+  'build': Icons.build_outlined,
+  'computer': Icons.computer_outlined,
+  'phone': Icons.phone_outlined,
+  'mail': Icons.email_outlined,
+  'key': Icons.key_outlined,
+  'bulb': Icons.lightbulb_outline,
+  'bolt': Icons.bolt,
+  'water': Icons.water_drop_outlined,
+  'flower': Icons.local_florist_outlined,
+  'baby': Icons.child_care,
+  'elderly': Icons.elderly,
+  'bed': Icons.bed_outlined,
+  'bus': Icons.directions_bus_outlined,
+  'bike': Icons.directions_bike,
+  'motorbike': Icons.two_wheeler,
+  'gas': Icons.local_gas_station_outlined,
+  'calendar': Icons.calendar_month_outlined,
+  'timer': Icons.timer_outlined,
+  'bookmark': Icons.bookmark_border,
+  'flag': Icons.flag_outlined,
+  'cleaning': Icons.cleaning_services_outlined,
+  'laundry': Icons.local_laundry_service_outlined,
+  'basket': Icons.shopping_basket_outlined,
+  'gift': Icons.volunteer_activism_outlined,
+  'trophy': Icons.emoji_events_outlined,
+  'game': Icons.sports_esports_outlined,
+  'camera': Icons.camera_alt_outlined,
+  'palette': Icons.palette_outlined,
+  'brush': Icons.brush_outlined,
+  'code': Icons.code,
+  'science': Icons.science_outlined,
+  'eco': Icons.eco_outlined,
+  'park': Icons.park_outlined,
+  'sun': Icons.wb_sunny_outlined,
+  'moon': Icons.nights_stay_outlined,
+  'cloud': Icons.cloud_outlined,
+  'pharmacy': Icons.local_pharmacy_outlined,
+  'spa': Icons.spa_outlined,
+  'map': Icons.map_outlined,
+  'place': Icons.place_outlined,
+  'hotel': Icons.hotel_outlined,
+  'train': Icons.train_outlined,
+  'tools': Icons.handyman_outlined,
+  'electric': Icons.electrical_services,
+  'tv': Icons.tv_outlined,
+  'headphones': Icons.headphones_outlined,
 };
 
+const List<String> kDefaultPaletteIcons = [
+  'work', 'home', 'user', 'heart', 'receipt', 'book', 'star', 'plane', 'cart', 'car', 'cake', 'pets',
+  'fitness', 'money', 'alarm', 'notifications', 'school', 'restaurant', 'cafe', 'medication', 'hospital',
+  'event', 'celebration', 'music', 'beach', 'payments', 'build', 'computer', 'phone', 'mail', 'bulb',
+  'flower', 'calendar', 'timer', 'flag', 'bus', 'bike',
+];
+
+const List<int> kDefaultPaletteColors = [
+  0xFF378ADD, 0xFF1D9E75, 0xFFD85A30, 0xFFD4537E, 0xFFBA7517, 0xFF7F77DD, 0xFF639922, 0xFF888780,
+  0xFFE24B4A, 0xFF0F6E56, 0xFF185FA5, 0xFF993556, 0xFFEF9F27, 0xFF5DCAA5, 0xFF85B7EB, 0xFFAFA9EC,
+  0xFFF0997B, 0xFF97C459,
+];
+
+Palette defaultPalette() => Palette(
+    colors: List<int>.of(kDefaultPaletteColors), icons: List<String>.of(kDefaultPaletteIcons));
+
 CatColor catColor(int i) => kCatColors[i < 0 ? 0 : (i >= kCatColors.length ? kCatColors.length - 1 : i)];
-IconData catIcon(String key) => kCatIcons[key] ?? Icons.label_outline;
+IconData catIcon(String key) => kAllIcons[key] ?? Icons.label_outline;
+
+/// Mau cua nhom: dung mau nguoi dung chon (ARGB) hoac mau cu theo chi so.
+CatColor catColorOf(Category? c) {
+  if (c == null) return const CatColor(Color(0xFFEEEDFE), kPurple);
+  if (c.colorValue != 0) {
+    final base = Color(c.colorValue);
+    return CatColor(Color.alphaBlend(base.withValues(alpha: 0.18), Colors.white), _readable(base));
+  }
+  return catColor(c.color);
+}
+
+/// Lam dam mau neu qua sang de chu/icon van doc duoc tren nen nhat.
+Color _readable(Color c) {
+  final hsl = HSLColor.fromColor(c);
+  return hsl.lightness > 0.45 ? hsl.withLightness(0.32).toColor() : c;
+}
 
 const Color kPurple = Color(0xFF534AB7);
 const Color kRed = Color(0xFFE24B4A);
@@ -62,4 +158,13 @@ NoteTheme noteTheme(BuildContext context, int i) {
     return NoteTheme(cs.surface, cs.onSurface);
   }
   return NoteTheme(c, const Color(0xFF26215C));
+}
+
+/// Mau the ghi chu: colorValue (ARGB) neu co, nguoc lai theo chi so cu.
+NoteTheme noteThemeOf(BuildContext context, {int legacy = 0, int colorValue = 0}) {
+  if (colorValue != 0) {
+    return NoteTheme(
+        Color.alphaBlend(Color(colorValue).withValues(alpha: 0.22), Colors.white), const Color(0xFF26215C));
+  }
+  return noteTheme(context, legacy);
 }
