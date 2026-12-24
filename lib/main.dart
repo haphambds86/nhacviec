@@ -6,6 +6,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'alarm_service.dart';
 import 'catalog.dart';
 import 'firebase_options.dart';
+import 'ring_wait.dart';
 import 'shell.dart';
 import 'login_screen.dart';
 
@@ -13,7 +14,8 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Firebase khoi dong song song de man hinh chuong len nhanh nhat co the.
   final firebase = Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
-  runApp(NhacViecApp(firebase: firebase));
+  final pending = await AlarmService.pendingRing(); // vua den gio chuong?
+  runApp(NhacViecApp(firebase: firebase, pendingRing: pending));
   // Khoi tao chuong sau khi giao dien da len de mo app nhanh hon.
   try {
     await AlarmService.init();
@@ -43,25 +45,10 @@ ThemeData _theme(Brightness b) {
 
 class NhacViecApp extends StatelessWidget {
   final Future<FirebaseApp> firebase;
-  const NhacViecApp({super.key, required this.firebase});
+  final Map<String, dynamic>? pendingRing;
+  const NhacViecApp({super.key, required this.firebase, this.pendingRing});
 
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Nhắc việc',
-      debugShowCheckedModeBanner: false,
-      navigatorKey: AlarmService.navKey,
-      locale: const Locale('vi'),
-      supportedLocales: const [Locale('vi')],
-      localizationsDelegates: const [
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-      ],
-      theme: _theme(Brightness.light),
-      darkTheme: _theme(Brightness.dark),
-      themeMode: ThemeMode.system,
-      home: FutureBuilder<FirebaseApp>(
+  Widget _gate() => FutureBuilder<FirebaseApp>(
         future: firebase,
         builder: (context, fb) {
           if (fb.hasError) {
@@ -81,7 +68,25 @@ class NhacViecApp extends StatelessWidget {
             },
           );
         },
-      ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Nhắc việc',
+      debugShowCheckedModeBanner: false,
+      navigatorKey: AlarmService.navKey,
+      locale: const Locale('vi'),
+      supportedLocales: const [Locale('vi')],
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      theme: _theme(Brightness.light),
+      darkTheme: _theme(Brightness.dark),
+      themeMode: ThemeMode.system,
+      home: pendingRing != null ? RingWait(info: pendingRing!, next: _gate()) : _gate(),
     );
   }
 }

@@ -235,9 +235,13 @@ class _NotesScreenState extends State<NotesScreen> {
                       child: PressScale(
                         child: ChoiceChip(
                           avatar: Icon(catIcon(c.icon), size: 16, color: catColorOf(c).fg),
-                          label: Text(c.name),
+                          label: Text(c.name, style: TextStyle(color: catColorOf(c).fg)),
                           selected: _category == c.name,
+                          backgroundColor: catColorOf(c).bg,
                           selectedColor: catColorOf(c).bg,
+                          checkmarkColor: catColorOf(c).fg,
+                          side: BorderSide(
+                              color: _category == c.name ? catColorOf(c).accent : Colors.transparent, width: 2.5),
                           onSelected: (_) =>
                               setState(() => _category = _category == c.name ? '' : c.name),
                         ),

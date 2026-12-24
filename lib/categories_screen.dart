@@ -80,10 +80,10 @@ class CategoriesScreen extends StatelessWidget {
                         borderRadius: BorderRadius.circular(8),
                         color: icon == k ? current().bg : null,
                         border: Border.all(
-                            color: icon == k ? current().fg : Colors.grey.shade400,
+                            color: icon == k ? current().accent : Colors.grey.shade400,
                             width: icon == k ? 2 : 0.5),
                       ),
-                      child: Icon(catIcon(k), color: current().fg),
+                      child: Icon(catIcon(k), color: icon == k ? current().fg : current().accent),
                     ),
                   ),
               ]),

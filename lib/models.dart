@@ -395,5 +395,6 @@ class Space {
 class Palette {
   List<int> colors; // ARGB
   List<String> icons;
-  Palette({required this.colors, required this.icons});
+  List<int> trash; // mau da xoa (kho de khoi phuc)
+  Palette({required this.colors, required this.icons, List<int>? trash}) : trash = trash ?? [];
 }

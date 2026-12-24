@@ -144,6 +144,51 @@ class AlarmService {
     } catch (_) {}
   }
 
+  /// Luu gio cac chuong sap toi vao file nho de lan mo app sau biet "co the dang den gio chuong".
+  static Future<void> _saveTimes(Iterable<AlarmSettings> list) async {
+    try {
+      final dir = await getApplicationSupportDirectory();
+      final entries = <Map<String, dynamic>>[];
+      for (final a in list) {
+        var d = <String, dynamic>{};
+        try {
+          d = Map<String, dynamic>.from(jsonDecode(a.payload ?? '{}') as Map);
+        } catch (_) {}
+        entries.add({
+          'ms': a.dateTime.millisecondsSinceEpoch,
+          't': (d['t'] ?? '').toString(),
+          'at': (d['at'] ?? '').toString(),
+          'lead': ((d['lead'] ?? 0) as num).toInt(),
+        });
+      }
+      await File('${dir.path}/alarm_times.json').writeAsString(jsonEncode(entries));
+    } catch (e) {
+      debugPrint('Luu gio chuong loi: $e');
+    }
+  }
+
+  /// Neu vua den gio mot chuong (trong vai chuc giay) thi tra ve thong tin de hien man hinh cho ngay.
+  static Future<Map<String, dynamic>?> pendingRing() async {
+    try {
+      final dir = await getApplicationSupportDirectory();
+      final f = File('${dir.path}/alarm_times.json');
+      if (!await f.exists()) return null;
+      final list = jsonDecode(await f.readAsString()) as List;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      Map<String, dynamic>? best;
+      for (final e in list) {
+        final m = Map<String, dynamic>.from(e as Map);
+        final ms = (m['ms'] as num).toInt();
+        if (ms >= now - 90000 && ms <= now + 5000) {
+          if (best == null || ms > (best['ms'] as num).toInt()) best = m;
+        }
+      }
+      return best;
+    } catch (_) {
+      return null;
+    }
+  }
+
   static void _show(AlarmSettings a, [int tries = 0]) {
     if (_showingId == a.id) return;
     final nav = navKey.currentState;
@@ -315,6 +360,7 @@ class AlarmService {
     final sorted = all.entries.toList()
       ..sort((a, b) => a.value.dateTime.compareTo(b.value.dateTime));
     final desired = {for (final e in sorted.take(_maxAlarms)) e.key: e.value};
+    await _saveTimes(desired.values);
 
     final existing = List<AlarmSettings>.from(await Future.value(Alarm.getAlarms()));
     for (final e in existing) {
@@ -416,7 +462,7 @@ class _RingScreenState extends State<RingScreen> {
     if (_finishing) return;
     _finishing = true;
     await AlarmService.stopSpeech();
-    if (mounted) Navigator.of(context).pop();
+    if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
     await SystemNavigator.pop();
   }
 

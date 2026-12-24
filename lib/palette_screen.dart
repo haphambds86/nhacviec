@@ -152,7 +152,7 @@ class PaletteScreen extends StatelessWidget {
           appBar: AppBar(title: const Text('Màu sắc và icon của bạn')),
           body: ListView(padding: const EdgeInsets.all(16), children: [
             const Text(
-                'Các màu và icon dưới đây xuất hiện khi bạn tạo nhóm hoặc ghi chú. Bạn có thể xóa bớt hoặc thêm mới. Bảng này dùng chung cho tất cả thiết bị của bạn.'),
+                'Các màu và icon dưới đây xuất hiện khi bạn tạo nhóm hoặc ghi chú. Màu xóa đi sẽ nằm trong mục "Màu đã xóa" để khôi phục. Icon xóa đi vẫn còn trong kho icon, bấm "Thêm icon" để lấy lại. Bảng này dùng chung cho tất cả thiết bị của bạn.'),
             const SizedBox(height: 16),
             Text('Màu sắc', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
@@ -170,6 +170,7 @@ class PaletteScreen extends StatelessWidget {
                     child: GestureDetector(
                       onTap: () {
                         p.colors.remove(c);
+                        if (!p.trash.contains(c)) p.trash.add(c);
                         repo.setPalette(p);
                       },
                       child: const CircleAvatar(
@@ -188,6 +189,33 @@ class PaletteScreen extends StatelessWidget {
                 label: const Text('Thêm màu'),
               ),
             ),
+            if (p.trash.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Text('Màu đã xóa (bấm để khôi phục)', style: Theme.of(context).textTheme.labelLarge),
+              const SizedBox(height: 8),
+              Wrap(spacing: 10, runSpacing: 10, children: [
+                for (final c in p.trash)
+                  GestureDetector(
+                    onTap: () {
+                      p.trash.remove(c);
+                      if (!p.colors.contains(c)) p.colors.add(c);
+                      repo.setPalette(p);
+                    },
+                    child: Opacity(
+                      opacity: 0.6,
+                      child: Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                            color: Color(c),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.black38)),
+                        child: const Icon(Icons.restore, size: 16, color: Colors.white),
+                      ),
+                    ),
+                  ),
+              ]),
+            ],
             const SizedBox(height: 24),
             Text('Icon', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
@@ -229,7 +257,7 @@ class PaletteScreen extends StatelessWidget {
             ),
             const SizedBox(height: 24),
             TextButton.icon(
-              onPressed: () => repo.setPalette(defaultPalette()),
+              onPressed: () => repo.setPalette(Palette(colors: defaultPalette().colors, icons: defaultPalette().icons, trash: p.trash)),
               icon: const Icon(Icons.restore),
               label: const Text('Khôi phục màu và icon mặc định'),
             ),

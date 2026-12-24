@@ -11,6 +11,7 @@ Future<void> previewVoice(String text, String voice, String rate) async {}
 class AlarmService {
   static final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
   static Future<void> init() async {}
+  static Future<Map<String, dynamic>?> pendingRing() async => null;
   static Future<void> requestAll() async {}
   static Future<void> sync(List<Reminder> list, [Map<String, Note> notes = const {}]) async {}
 }

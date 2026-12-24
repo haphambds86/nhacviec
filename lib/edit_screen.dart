@@ -7,6 +7,7 @@ import 'press.dart';
 import 'package:intl/intl.dart';
 
 import 'alarm_service.dart';
+import 'drag_utils.dart';
 import 'lunar.dart';
 import 'models.dart';
 import 'note_edit_screen.dart';
@@ -46,6 +47,8 @@ class _EditScreenState extends State<EditScreen> {
   List<VoiceInfo> _voices = [];
   final AudioPlayer _player = AudioPlayer();
   final ScrollController _scroll = ScrollController();
+  final GlobalKey _viewKey = GlobalKey();
+  late final AutoScroller _scroller = AutoScroller(_scroll, _viewKey);
   bool _saving = false;
 
   @override
@@ -285,6 +288,16 @@ class _EditScreenState extends State<EditScreen> {
         ),
       ));
 
+  void _moveSchedule(String dragId, String targetId) {
+    final from = _schedules.indexWhere((e) => e.id == dragId);
+    final to = _schedules.indexWhere((e) => e.id == targetId);
+    if (from < 0 || to < 0 || from == to) return;
+    setState(() {
+      final item = _schedules.removeAt(from);
+      _schedules.insert(to, item);
+    });
+  }
+
   void _syncLunar(Schedule s) {
     final l = solarToLunar(DateTime.parse(s.date));
     s.lday = l.day;
@@ -332,10 +345,29 @@ class _EditScreenState extends State<EditScreen> {
               onPressed: () => setState(() => _schedules.remove(s)),
             ),
           ]),
-          Padding(
-            padding: const EdgeInsets.only(top: 4, bottom: 8),
-            child: Text(lunarLabel(DateTime.parse(s.date)),
-                style: Theme.of(context).textTheme.bodySmall),
+          DragHandle(
+            group: 'sch',
+            data: s.id,
+            scroller: _scroller,
+            feedback: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xFF534AB7),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text('Giờ nhắc ${s.time}', style: const TextStyle(color: Colors.white)),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 8),
+              child: Row(children: [
+                const Icon(Icons.drag_indicator, size: 20),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(lunarLabel(DateTime.parse(s.date)),
+                      style: Theme.of(context).textTheme.bodySmall),
+                ),
+              ]),
+            ),
           ),
           SizedBox(
             width: double.infinity,
@@ -556,7 +588,9 @@ class _EditScreenState extends State<EditScreen> {
         label: const Text('Lưu'),
         onPressed: _saving ? () {} : _save,
       ),
-      body: ListView(
+      body: Container(
+        key: _viewKey,
+        child: ListView(
         controller: _scroll,
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
         children: [
@@ -597,8 +631,21 @@ class _EditScreenState extends State<EditScreen> {
           ),
           const Divider(),
           Text('Các lần nhắc', style: Theme.of(context).textTheme.titleMedium),
+          if (_schedules.length > 1)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text('Giữ vào dòng có biểu tượng ⠿ rồi kéo để đổi vị trí giờ nhắc',
+                  style: Theme.of(context).textTheme.bodySmall),
+            ),
           const SizedBox(height: 8),
-          for (final s in _schedules) _scheduleCard(s),
+          for (final s in _schedules)
+            DropSlot(
+              key: ValueKey('drop_${s.id}'),
+              group: 'sch',
+              data: s.id,
+              onDrop: _moveSchedule,
+              child: _scheduleCard(s),
+            ),
           Align(
             alignment: Alignment.centerLeft,
             child: PressScale(child: TextButton.icon(
@@ -713,6 +760,7 @@ class _EditScreenState extends State<EditScreen> {
             for (final s in _schedules) _speechBlock(s),
           ],
         ],
+      ),
       ),
     );
   }

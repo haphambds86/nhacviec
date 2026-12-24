@@ -273,9 +273,13 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: PressScale(
                     child: ChoiceChip(
                       avatar: Icon(catIcon(c.icon), size: 16, color: catColorOf(c).fg),
-                      label: Text(c.name),
+                      label: Text(c.name, style: TextStyle(color: catColorOf(c).fg)),
                       selected: _category == c.name,
+                      backgroundColor: catColorOf(c).bg,
                       selectedColor: catColorOf(c).bg,
+                      checkmarkColor: catColorOf(c).fg,
+                      side: BorderSide(
+                          color: _category == c.name ? catColorOf(c).accent : Colors.transparent, width: 2.5),
                       onSelected: (_) =>
                           setState(() => _category = _category == c.name ? '' : c.name),
                     ),
@@ -501,6 +505,27 @@ class _ReminderCard extends StatelessWidget {
     required this.onToggle,
   });
 
+  void _showAll(BuildContext context, List<Schedule> list) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(shrinkWrap: true, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text('Tất cả giờ nhắc', style: Theme.of(ctx).textTheme.titleMedium),
+          ),
+          for (final s in list)
+            ListTile(
+              dense: true,
+              leading: Icon(s.repeat != 'none' ? Icons.repeat : (s.enabled ? Icons.alarm_on : Icons.alarm_off)),
+              title: Text(chipText(s, now)),
+            ),
+        ]),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final r = reminder;
@@ -508,6 +533,17 @@ class _ReminderCard extends StatelessWidget {
     final dim = (r.enabled && !isDone) ? 1.0 : 0.55;
     final cc = catColorOf(cat);
     final next = nextOfReminder(r, now);
+    // Gon: chi hien 2 gio nhac gan nhat, con lai gom vao "+N gio nhac".
+    final sorted = [...r.schedules]..sort((a, b) {
+        final na = nextOccurrence(a, now);
+        final nb = nextOccurrence(b, now);
+        if (na == null && nb == null) return 0;
+        if (na == null) return 1;
+        if (nb == null) return -1;
+        return na.compareTo(nb);
+      });
+    final shown = sorted.take(2).toList();
+    final more = sorted.length - shown.length;
 
     String timeText;
     String subText;
@@ -582,7 +618,7 @@ class _ReminderCard extends StatelessWidget {
             Opacity(
               opacity: dim,
               child: Wrap(spacing: 6, runSpacing: 2, children: [
-                for (final s in r.schedules)
+                for (final s in shown)
                   Chip(
                     visualDensity: VisualDensity.compact,
                     backgroundColor: const Color(0xFFEEEDFE),
@@ -594,7 +630,22 @@ class _ReminderCard extends StatelessWidget {
                             : (s.enabled ? Icons.alarm_on : Icons.alarm_off),
                         size: 16,
                         color: const Color(0xFF3C3489)),
-                    label: Text(chipText(s, now)),
+                    label: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 260),
+                      child: Text(chipText(s, now), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ),
+                  ),
+                if (more > 0)
+                  PressScale(
+                    child: ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      backgroundColor: const Color(0xFFEEEDFE),
+                      side: BorderSide.none,
+                      avatar: const Icon(Icons.more_horiz, size: 16, color: Color(0xFF3C3489)),
+                      labelStyle: const TextStyle(color: Color(0xFF3C3489), fontSize: 12),
+                      label: Text('+$more giờ nhắc'),
+                      onPressed: () => _showAll(context, sorted),
+                    ),
                   ),
                 if (note != null)
                   PressScale(
@@ -617,7 +668,7 @@ class _ReminderCard extends StatelessWidget {
                 Expanded(
                   child: Text(cat!.name,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: cc.fg, fontSize: 12)),
+                      style: TextStyle(color: cc.accent, fontSize: 12)),
                 )
               else
                 const Spacer(),

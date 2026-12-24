@@ -128,3 +128,59 @@ class DragSlot extends StatelessWidget {
     );
   }
 }
+
+/// Vung nhan khi tha: chi la dich den (co vien tim khi dang keo qua).
+class DropSlot extends StatelessWidget {
+  final String data;
+  final String group;
+  final Widget child;
+  final void Function(String dragged, String target) onDrop;
+  const DropSlot({super.key, required this.data, required this.group, required this.child, required this.onDrop});
+
+  @override
+  Widget build(BuildContext context) {
+    return DragTarget<String>(
+      onWillAcceptWithDetails: (d) => d.data != '$group|$data' && d.data.startsWith('$group|'),
+      onAcceptWithDetails: (d) => onDrop(d.data.substring(group.length + 1), data),
+      builder: (context, candidates, _) => Container(
+        decoration: candidates.isEmpty
+            ? null
+            : BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFF534AB7), width: 2.5),
+              ),
+        child: child,
+      ),
+    );
+  }
+}
+
+/// Phan "tay nam": giu (dien thoai) hoac giu chuot trai (web) roi keo.
+class DragHandle extends StatelessWidget {
+  final String data;
+  final String group;
+  final Widget child;
+  final Widget feedback;
+  final AutoScroller? scroller;
+  const DragHandle({
+    super.key,
+    required this.data,
+    required this.group,
+    required this.child,
+    required this.feedback,
+    this.scroller,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return LongPressDraggable<String>(
+      data: '$group|$data',
+      feedback: Material(color: Colors.transparent, elevation: 8, borderRadius: BorderRadius.circular(12), child: feedback),
+      childWhenDragging: Opacity(opacity: 0.4, child: child),
+      onDragUpdate: (d) => scroller?.update(d.globalPosition),
+      onDragEnd: (_) => scroller?.stop(),
+      onDraggableCanceled: (_, __) => scroller?.stop(),
+      child: child,
+    );
+  }
+}

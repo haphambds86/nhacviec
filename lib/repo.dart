@@ -53,6 +53,9 @@ class Repo {
     return Palette(
       colors: c is List ? c.map((e) => (e as num).toInt()).toList() : d.colors,
       icons: i is List ? i.map((e) => e.toString()).toList() : d.icons,
+      trash: prefs['paletteTrash'] is List
+          ? (prefs['paletteTrash'] as List).map((e) => (e as num).toInt()).toList()
+          : [],
     );
   }
 
@@ -62,7 +65,7 @@ class Repo {
 
   void setPalette(Palette p) {
     unawaited(_personalMeta
-        .set({'paletteColors': p.colors, 'paletteIcons': p.icons}, SetOptions(merge: true))
+        .set({'paletteColors': p.colors, 'paletteIcons': p.icons, 'paletteTrash': p.trash}, SetOptions(merge: true))
         .then((_) {}, onError: (Object _) {}));
   }
 

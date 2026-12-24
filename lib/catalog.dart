@@ -3,9 +3,13 @@ import 'package:flutter/material.dart';
 import 'models.dart';
 
 class CatColor {
-  final Color bg;
-  final Color fg;
-  const CatColor(this.bg, this.fg);
+  final Color bg; // nen (mau nhom)
+  final Color fg; // mau icon/chu tren nen (tu dong tuong phan)
+  final Color? _accent;
+  const CatColor(this.bg, this.fg, [this._accent]);
+
+  /// Mau dung cho chu/icon dat tren nen trung tinh (khong phai tren nen nhom).
+  Color get accent => _accent ?? fg;
 }
 
 const List<CatColor> kCatColors = [
@@ -57,6 +61,8 @@ const Map<String, IconData> kAllIcons = {
   'key': Icons.key_outlined,
   'bulb': Icons.lightbulb_outline,
   'bolt': Icons.bolt,
+  'triangle': Icons.change_history,
+  'truck': Icons.local_shipping_outlined,
   'water': Icons.water_drop_outlined,
   'flower': Icons.local_florist_outlined,
   'baby': Icons.child_care,
@@ -102,7 +108,7 @@ const List<String> kDefaultPaletteIcons = [
   'work', 'home', 'user', 'heart', 'receipt', 'book', 'star', 'plane', 'cart', 'car', 'cake', 'pets',
   'fitness', 'money', 'alarm', 'notifications', 'school', 'restaurant', 'cafe', 'medication', 'hospital',
   'event', 'celebration', 'music', 'beach', 'payments', 'build', 'computer', 'phone', 'mail', 'bulb',
-  'flower', 'calendar', 'timer', 'flag', 'bus', 'bike',
+  'flower', 'calendar', 'timer', 'flag', 'bus', 'bike', 'truck', 'triangle',
 ];
 
 const List<int> kDefaultPaletteColors = [
@@ -122,7 +128,9 @@ CatColor catColorOf(Category? c) {
   if (c == null) return const CatColor(Color(0xFFEEEDFE), kPurple);
   if (c.colorValue != 0) {
     final base = Color(c.colorValue);
-    return CatColor(Color.alphaBlend(base.withValues(alpha: 0.18), Colors.white), _readable(base));
+    // Nen = dung mau da chon; icon tu dong den hoac trang cho noi bat.
+    final contrast = base.computeLuminance() > 0.55 ? const Color(0xFF1F1F1F) : Colors.white;
+    return CatColor(base, contrast, _readable(base));
   }
   return catColor(c.color);
 }
