@@ -1,6 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'catalog.dart';
 import 'press.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -39,7 +40,7 @@ class _LoginScreenState extends State<LoginScreen> {
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.alarm, size: 80),
+            const AppLogo(size: 88),
             const SizedBox(height: 12),
             Text('Nhắc việc', style: Theme.of(context).textTheme.headlineLarge),
             const SizedBox(height: 8),

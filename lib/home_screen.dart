@@ -272,7 +272,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   onDrop: _moveCategory,
                   child: PressScale(
                     child: ChoiceChip(
-                      avatar: Icon(catIcon(c.icon), size: 16, color: catColorOf(c).fg),
+                      avatar: CatIcon(c.icon, size: 16, color: catColorOf(c).fg),
                       label: Text(c.name, style: TextStyle(color: catColorOf(c).fg)),
                       selected: _category == c.name,
                       backgroundColor: catColorOf(c).bg,
@@ -580,7 +580,7 @@ class _ReminderCard extends StatelessWidget {
                 CircleAvatar(
                   radius: 18,
                   backgroundColor: cc.bg,
-                  child: Icon(cat == null ? Icons.alarm : catIcon(cat!.icon), color: cc.fg, size: 20),
+                  child: cat == null ? const AppLogo(size: 26) : CatIcon(cat!.icon, color: cc.fg, size: 20),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -622,7 +622,7 @@ class _ReminderCard extends StatelessWidget {
                   Chip(
                     visualDensity: VisualDensity.compact,
                     backgroundColor: const Color(0xFFEEEDFE),
-                    side: BorderSide.none,
+                    side: const BorderSide(color: kRed, width: 1.5),
                     labelStyle: const TextStyle(color: Color(0xFF3C3489), fontSize: 12),
                     avatar: Icon(
                         s.repeat != 'none'

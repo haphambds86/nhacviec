@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
+import 'catalog.dart';
 import 'press.dart';
 import 'package:intl/intl.dart';
 
@@ -314,12 +315,16 @@ class _EditScreenState extends State<EditScreen> {
         s.doneDate = null;
       });
 
+  final Set<String> _showDays = {};
+
   Widget _scheduleCard(Schedule s) {
     final lunar = s.calendar == 'lunar';
     final repeatKeys = lunar ? ['none', 'monthly', 'yearly'] : kRepeatNames.keys.toList();
     final repValue = repeatKeys.contains(s.repeat) ? s.repeat : repeatKeys.first;
     return Card(
       key: ValueKey(s.id),
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12), side: const BorderSide(color: kRed, width: 1.5)),
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -409,10 +414,29 @@ class _EditScreenState extends State<EditScreen> {
               if (lunar && s.repeat != 'none') _syncLunar(s);
             }),
           ),
-          if (s.repeat == 'weekly' && !lunar)
+          if (s.repeat == 'weekly' && !lunar) ...[
             Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Wrap(spacing: 6, children: [
+              padding: const EdgeInsets.only(top: 4),
+              child: Row(children: [
+                Expanded(
+                  child: Text(
+                    s.weekdays.isEmpty
+                        ? 'Chưa chọn thứ nào'
+                        : 'Các thứ: ${(List<int>.of(s.weekdays)..sort()).map((d) => kWeekdayNames[d - 1]).join(', ')}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () => setState(() {
+                    if (!_showDays.remove(s.id)) _showDays.add(s.id);
+                  }),
+                  icon: Icon(_showDays.contains(s.id) ? Icons.expand_less : Icons.expand_more),
+                  label: Text(_showDays.contains(s.id) ? 'Ẩn bảng thứ' : 'Chọn thứ'),
+                ),
+              ]),
+            ),
+            if (_showDays.contains(s.id))
+              Wrap(spacing: 6, children: [
                 for (var d = 1; d <= 7; d++)
                   PressScale(child: FilterChip(
                     label: Text(kWeekdayNames[d - 1]),
@@ -426,7 +450,7 @@ class _EditScreenState extends State<EditScreen> {
                     }),
                   )),
               ]),
-            ),
+          ],
           if (lunar) ...[
             const SizedBox(height: 8),
             Wrap(spacing: 6, runSpacing: 4, children: [

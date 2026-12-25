@@ -121,7 +121,7 @@ class PaletteScreen extends StatelessWidget {
                                   color: sel.contains(k) ? kPurple : Colors.grey.shade400,
                                   width: sel.contains(k) ? 2.5 : 0.7),
                             ),
-                            child: Icon(kAllIcons[k], color: sel.contains(k) ? kPurple : null),
+                            child: CatIcon(k, color: sel.contains(k) ? kPurple : null),
                           ),
                         ),
                     ]),
@@ -229,7 +229,7 @@ class PaletteScreen extends StatelessWidget {
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: Colors.grey.shade400),
                     ),
-                    child: Icon(catIcon(k)),
+                    child: CatIcon(k),
                   ),
                   Positioned(
                     right: -6,

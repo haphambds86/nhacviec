@@ -102,13 +102,14 @@ const Map<String, IconData> kAllIcons = {
   'electric': Icons.electrical_services,
   'tv': Icons.tv_outlined,
   'headphones': Icons.headphones_outlined,
+  'hazard': Icons.warning_amber,
 };
 
 const List<String> kDefaultPaletteIcons = [
   'work', 'home', 'user', 'heart', 'receipt', 'book', 'star', 'plane', 'cart', 'car', 'cake', 'pets',
   'fitness', 'money', 'alarm', 'notifications', 'school', 'restaurant', 'cafe', 'medication', 'hospital',
   'event', 'celebration', 'music', 'beach', 'payments', 'build', 'computer', 'phone', 'mail', 'bulb',
-  'flower', 'calendar', 'timer', 'flag', 'bus', 'bike', 'truck', 'triangle',
+  'flower', 'calendar', 'timer', 'flag', 'bus', 'bike', 'truck', 'triangle', 'hazard',
 ];
 
 const List<int> kDefaultPaletteColors = [
@@ -175,4 +176,76 @@ NoteTheme noteThemeOf(BuildContext context, {int legacy = 0, int colorValue = 0}
         Color.alphaBlend(Color(colorValue).withValues(alpha: 0.22), Colors.white), const Color(0xFF26215C));
   }
   return noteTheme(context, legacy);
+}
+
+/// Bieu tuong rieng (ve bang code) giong hinh nguoi dung gui: tam giac do, vach trang long nhau.
+const String kHazardKey = 'hazard';
+
+class _HazardPainter extends CustomPainter {
+  const _HazardPainter();
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    Offset p(double x, double y) => Offset(x * w, y * h);
+    final red = Paint()..color = const Color(0xFFED1C24);
+    canvas.drawPath(
+        Path()
+          ..moveTo(p(0.5, 0).dx, p(0.5, 0).dy)
+          ..lineTo(p(1, 1).dx, p(1, 1).dy)
+          ..lineTo(p(0, 1).dx, p(0, 1).dy)
+          ..close(),
+        red);
+    final line = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w * 0.028
+      ..strokeJoin = StrokeJoin.miter
+      ..strokeCap = StrokeCap.butt;
+    final a = p(0.545, 0.165), b = p(0.184, 0.861), c = p(0.816, 0.861);
+    final d = p(0.571, 0.4), e = p(0.408, 0.706), f = p(0.592, 0.706);
+    canvas.drawPath(
+        Path()
+          ..moveTo(a.dx, a.dy)
+          ..lineTo(b.dx, b.dy)
+          ..lineTo(c.dx, c.dy)
+          ..lineTo(d.dx, d.dy)
+          ..lineTo(e.dx, e.dy)
+          ..lineTo(f.dx, f.dy),
+        line);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter old) => false;
+}
+
+/// Hien bieu tuong nhom: icon Material hoac icon ve rieng.
+class CatIcon extends StatelessWidget {
+  final String keyName;
+  final double size;
+  final Color? color;
+  const CatIcon(this.keyName, {super.key, this.size = 24, this.color});
+  @override
+  Widget build(BuildContext context) {
+    if (keyName == kHazardKey) {
+      return SizedBox(
+          width: size, height: size, child: const CustomPaint(painter: _HazardPainter()));
+    }
+    return Icon(catIcon(keyName), size: size, color: color);
+  }
+}
+
+/// Logo cua ung dung Nhac viec (dung lam icon mac dinh cho nhac viec khong phan loai).
+class AppLogo extends StatelessWidget {
+  final double size;
+  const AppLogo({super.key, this.size = 24});
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: kPurple, borderRadius: BorderRadius.circular(size * 0.28)),
+      child: Icon(Icons.alarm_on, color: Colors.white, size: size * 0.7),
+    );
+  }
 }

@@ -234,7 +234,7 @@ class _NotesScreenState extends State<NotesScreen> {
                       onDrop: _moveCategory,
                       child: PressScale(
                         child: ChoiceChip(
-                          avatar: Icon(catIcon(c.icon), size: 16, color: catColorOf(c).fg),
+                          avatar: CatIcon(c.icon, size: 16, color: catColorOf(c).fg),
                           label: Text(c.name, style: TextStyle(color: catColorOf(c).fg)),
                           selected: _category == c.name,
                           backgroundColor: catColorOf(c).bg,

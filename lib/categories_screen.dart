@@ -83,7 +83,7 @@ class CategoriesScreen extends StatelessWidget {
                             color: icon == k ? current().accent : Colors.grey.shade400,
                             width: icon == k ? 2 : 0.5),
                       ),
-                      child: Icon(catIcon(k), color: icon == k ? current().fg : current().accent),
+                      child: CatIcon(k, color: icon == k ? current().fg : current().accent),
                     ),
                   ),
               ]),
@@ -184,7 +184,7 @@ class CategoriesScreen extends StatelessWidget {
                           child: ListTile(
                             leading: CircleAvatar(
                               backgroundColor: catColorOf(c).bg,
-                              child: Icon(catIcon(c.icon), color: catColorOf(c).fg),
+                              child: CatIcon(c.icon, color: catColorOf(c).fg),
                             ),
                             title: Text(c.name),
                             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
